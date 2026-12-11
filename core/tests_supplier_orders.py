@@ -148,6 +148,89 @@ class SupplierOrderTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Mark as Received")
         self.assertContains(response, "Order Supplier")
+        self.assertContains(response, "Edit")
+        self.assertContains(response, "Delete")
+
+    def test_edit_order_recalculates_discount_and_preserves_received_status(self):
+        order = SupplierOrder.objects.create(
+            supplier=self.supplier,
+            order_date=timezone.localdate(),
+            created_by=self.user,
+            status=SupplierOrder.Status.RECEIVED,
+            received_at=timezone.localdate(),
+        )
+        SupplierOrderItem.objects.create(
+            order=order,
+            product=self.product,
+            qty=1,
+            unit="Nos",
+            unit_price=10,
+            line_total=10,
+        )
+        order.subtotal_amount = 10
+        order.total_amount = 10
+        order.save()
+
+        response = self.client.post(
+            reverse("core:supplier_order_edit", args=[order.pk]),
+            {
+                "supplier": self.supplier.pk,
+                "order_date": timezone.localdate().isoformat(),
+                "discount_percent": "5",
+                "notes": "Updated request",
+                "items_json": json.dumps(
+                    [
+                        {
+                            "product_id": self.product.pk,
+                            "qty": "4",
+                            "unit": "Crate",
+                            "unit_price": "20",
+                        }
+                    ]
+                ),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        item = order.items.get()
+        self.assertEqual(order.supplier_id, self.supplier.pk)
+        self.assertEqual(order.status, SupplierOrder.Status.RECEIVED)
+        self.assertEqual(order.received_at, timezone.localdate())
+        self.assertEqual(order.subtotal_amount, 80)
+        self.assertEqual(order.discount_percent, 5)
+        self.assertEqual(order.discount_amount, 4)
+        self.assertEqual(order.total_amount, 76)
+        self.assertEqual(item.unit, "Crate")
+        self.assertEqual(item.qty, 4)
+        self.product.refresh_from_db()
+        self.supplier.refresh_from_db()
+        self.assertEqual(self.product.qty, 5000)
+        self.assertEqual(self.supplier.balance, 1250)
+
+    def test_delete_order_does_not_change_stock_or_supplier_balance(self):
+        order = SupplierOrder.objects.create(
+            supplier=self.supplier,
+            order_date=timezone.localdate(),
+            created_by=self.user,
+        )
+        SupplierOrderItem.objects.create(
+            order=order,
+            product=self.product,
+            qty=8,
+            unit="Nos",
+            unit_price=20,
+            line_total=160,
+        )
+        response = self.client.post(
+            reverse("core:supplier_order_delete", args=[order.pk])
+        )
+        self.assertRedirects(response, reverse("core:supplier_order_list"))
+        self.assertFalse(SupplierOrder.objects.filter(pk=order.pk).exists())
+        self.product.refresh_from_db()
+        self.supplier.refresh_from_db()
+        self.assertEqual(self.product.qty, 5000)
+        self.assertEqual(self.supplier.balance, 1250)
+        self.assertEqual(SupplierBill.objects.count(), 0)
 
     def test_order_pdf_route_returns_generated_document(self):
         order = SupplierOrder.objects.create(

@@ -10056,6 +10056,84 @@ def supplier_order_create(request):
 
 
 @login_required
+def supplier_order_edit(request, pk):
+    order = get_object_or_404(
+        SupplierOrder.objects.select_related("supplier"), pk=pk
+    )
+    form = SupplierOrderHeaderForm(request.POST or None, instance=order)
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                if not form.is_valid():
+                    raise BillError(
+                        next(iter(form.errors.values()))[0]
+                        if form.errors
+                        else "Check the order details."
+                    )
+                items = _parse_supplier_order_items(
+                    request.POST.get("items_json")
+                )
+                edited = form.save(commit=False)
+                edited.subtotal_amount = sum(
+                    (item["line_total"] for item in items), Decimal("0.00")
+                )
+                edited.discount_amount = (
+                    edited.subtotal_amount
+                    * edited.discount_percent
+                    / Decimal("100")
+                ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                edited.total_amount = edited.subtotal_amount - edited.discount_amount
+                edited.save()
+                order.items.all().delete()
+                SupplierOrderItem.objects.bulk_create(
+                    [
+                        SupplierOrderItem(
+                            order=order,
+                            product=item["product"],
+                            qty=item["qty"],
+                            unit=item["unit"],
+                            unit_price=item["unit_price"],
+                            line_total=item["line_total"],
+                        )
+                        for item in items
+                    ]
+                )
+        except BillError as exc:
+            messages.error(request, f"Order not updated: {exc}")
+            try:
+                submitted_items = json.loads(request.POST.get("items_json") or "[]")
+                if isinstance(submitted_items, list):
+                    initial_items = [
+                        row for row in submitted_items if isinstance(row, dict)
+                    ]
+                else:
+                    initial_items = []
+            except (TypeError, ValueError):
+                initial_items = []
+        else:
+            messages.success(request, f"Purchase order #{order.pk} updated.")
+            return redirect("core:supplier_order_detail", pk=order.pk)
+    else:
+        initial_items = [
+            {
+                "product_id": item.product_id,
+                "qty": f"{item.qty:.3f}",
+                "unit": item.unit,
+                "unit_price": f"{item.unit_price:.2f}",
+            }
+            for item in order.items.select_related("product")
+        ]
+
+    context = _supplier_order_form_context(form, initial_items)
+    context["suppliers_available"] = Customer.objects.filter(
+        is_supplier=True, is_active=True
+    ).exists()
+    context["is_edit"] = True
+    context["order"] = order
+    return render(request, "core/supplier_order_create.html", context)
+
+
+@login_required
 def supplier_order_detail(request, pk):
     order = get_object_or_404(
         SupplierOrder.objects.select_related("supplier", "created_by"), pk=pk
@@ -10066,6 +10144,17 @@ def supplier_order_detail(request, pk):
         "core/supplier_order_detail.html",
         {"order": order, "items": items},
     )
+
+
+@require_POST
+@task_permission_required
+def supplier_order_delete(request, pk):
+    order = get_object_or_404(SupplierOrder, pk=pk)
+    label = f"Purchase order #{order.pk}"
+    with transaction.atomic():
+        order.delete()
+    messages.success(request, f"{label} deleted.")
+    return redirect("core:supplier_order_list")
 
 
 @require_POST

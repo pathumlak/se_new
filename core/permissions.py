@@ -313,7 +313,8 @@ TASK_SPECS = [
         "view": "material_purchase_list material_purchase_detail", "create": "material_purchase_create", "edit": "material_purchase_edit", "delete": "material_purchase_delete", "weigh": "material_purchase_weigh_add material_purchase_weigh_edit material_purchase_weigh_delete"}),
     ("supplier_orders", "Supplier Orders", "supplier_orders.manage", "supplierorder", {
         "view": "supplier_order_list supplier_order_detail", "create": "supplier_order_create",
-        "edit": "supplier_order_set_status"}),
+        "edit": "supplier_order_edit supplier_order_set_status",
+        "delete": "supplier_order_delete"}),
 ]
 # Broad manage grants remain compatible, but legacy row grants cannot activate them.
 for code in list(PERMISSION_ALIASES):

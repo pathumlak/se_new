@@ -22,6 +22,10 @@
   </div>
   <div class="flex flex-wrap gap-2">
     {% permitted 'supplier_order_pdf' 'GET' %}<a href="{% url 'core:supplier_order_pdf' order.pk %}" class="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800">Download / Print PDF</a>{% endpermitted %}
+    {% permitted 'supplier_order_edit' 'GET' %}<a href="{% url 'core:supplier_order_edit' order.pk %}" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Edit</a>{% endpermitted %}
+    {% permitted 'supplier_order_delete' 'POST' %}<form method="post" action="{% url 'core:supplier_order_delete' order.pk %}" onsubmit="return confirm('Delete this purchase order? This cannot be undone.');">
+      {% csrf_token %}<button class="rounded-lg border border-rose-200 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50">Delete</button>
+    </form>{% endpermitted %}
     {% if order.status == 'pending' %}
       {% permitted 'supplier_order_set_status' %}<form method="post" action="{% url 'core:supplier_order_set_status' order.pk 'received' %}">
         {% csrf_token %}<button class="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100">Mark as Received</button>

@@ -422,6 +422,16 @@ urlpatterns = [
         name="supplier_order_detail",
     ),
     path(
+        "supplier-orders/<int:pk>/edit/",
+        views.supplier_order_edit,
+        name="supplier_order_edit",
+    ),
+    path(
+        "supplier-orders/<int:pk>/delete/",
+        views.supplier_order_delete,
+        name="supplier_order_delete",
+    ),
+    path(
         "supplier-orders/<int:pk>/status/<str:status>/",
         views.supplier_order_set_status,
         name="supplier_order_set_status",

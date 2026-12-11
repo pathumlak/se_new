@@ -1851,9 +1851,13 @@ class SupplierOrderHeaderForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["supplier"].queryset = Customer.objects.filter(
-            is_supplier=True, is_active=True
-        )
+        suppliers = Customer.objects.filter(is_supplier=True, is_active=True)
+        if self.instance and self.instance.pk and self.instance.supplier_id:
+            suppliers = Customer.objects.filter(
+                Q(is_supplier=True, is_active=True)
+                | Q(pk=self.instance.supplier_id)
+            )
+        self.fields["supplier"].queryset = suppliers
         if not self.initial.get("order_date") and not self.instance.pk:
             self.initial["order_date"] = timezone.localdate()
 
