@@ -41,14 +41,14 @@
     </button>{% endpermitted %}
   {% endif %}
 
-  {% permitted 'cheque_edit' 'GET' %}<a href="{% url 'core:cheque_edit' cheque.pk %}?next={{ request.get_full_path|urlencode }}"
+  {% if user.role == 'super_admin' %}<a href="{% url 'core:cheque_edit' cheque.pk %}?next={{ request.get_full_path|urlencode }}"
      class="rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900">
     Edit
-  </a>{% endpermitted %}
+  </a>{% endif %}
 
-  {% if user|can_task:'cheque_delete' and cheque.status != 'deposited' %}
+  {% if user.role == 'super_admin' and cheque.status != 'deposited' %}
     {# Deposited cheques are in the bank; the server refuses those too. #}
-    {% permitted 'cheque_delete' %}<button type="button"
+    <button type="button"
             data-delete-url="{% url 'core:cheque_delete' cheque.pk %}"
             data-cheque="{{ cheque.cheque_no }}"
             data-customer="{{ cheque.customer.name }}"
@@ -57,6 +57,6 @@
             data-issued="{% if cheque.is_issued %}yes{% else %}no{% endif %}"
             class="js-delete rounded-md px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50">
       Delete
-    </button>{% endpermitted %}
+    </button>
   {% endif %}
 </div>

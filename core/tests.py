@@ -35,6 +35,7 @@ from core.models import (
     CustomerReturn,
     Payment,
     PaymentEditAudit,
+    PaymentVoidAudit,
     Product,
     ProductionEntry,
     StockAdjustment,
@@ -4172,6 +4173,7 @@ class ReturnedChequeLedgerTests(UserFactoryMixin, TestCase):
             {
                 "cheque_no": "R-500", "bank_name": "BOC", "branch": "Galle",
                 "acc_no": "", "amount": "5500.00",
+                "amount_change_reason": "Corrected returned cheque amount",
                 "received_date": "2026-06-01", "maturity_date": "2026-07-01",
                 "status": "bounced", "bounce_new_date": "2026-07-15",
             },
@@ -5765,6 +5767,57 @@ class SupplierBillPaymentTests(UserFactoryMixin, TestCase):
         # 10,000 owed becomes -10,000 on the ledger; paying 3,000 brings it
         # to -7,000, matching the supplier's real balance of 7,000 owed.
         self.assertEqual(row["balance"], Decimal("-7000.00"))
+
+    def test_editing_supplier_payment_updates_supplier_bill_and_cash_drawer(self):
+        self.pay(cash_amount="3000")
+        payment = Payment.objects.get(supplier_bill=self.bill)
+        new_date = date(2026, 6, 5)
+        response = self.client.post(
+            reverse("core:customer_payment_edit", args=[self.supplier.pk, payment.pk]),
+            {"paid_date": new_date.isoformat(), "amount": "2500", "reason": "Correct amount"},
+        )
+        self.assertRedirects(response, reverse("core:customer_ledger", args=[self.supplier.pk]))
+        self.refresh()
+        payment.refresh_from_db()
+        entry = payment.drawer_entries.get()
+        self.assertEqual((payment.amount, entry.amount, entry.txn_date),
+            (Decimal("2500"), Decimal("2500"), new_date))
+        self.assertEqual((self.bill.paid_amount, self.bill.status, self.supplier.balance),
+            (Decimal("2500"), SupplierBill.Status.PARTIAL, Decimal("7500")))
+
+    def test_deleting_supplier_payment_reverses_bill_balance_and_cash_drawer(self):
+        self.pay(cash_amount="3000")
+        payment = Payment.objects.get(supplier_bill=self.bill)
+        response = self.client.post(
+            reverse("core:customer_payment_delete", args=[self.supplier.pk, payment.pk]),
+            {"reason": "Wrong supplier payment"},
+        )
+        self.assertRedirects(response, reverse("core:customer_ledger", args=[self.supplier.pk]))
+        self.refresh()
+        payment.refresh_from_db()
+        self.assertTrue(payment.is_voided)
+        self.assertEqual((self.bill.paid_amount, self.bill.status, self.supplier.balance),
+            (Decimal("0"), SupplierBill.Status.UNPAID, Decimal("10000")))
+        self.assertFalse(CashDrawer.objects.exists())
+        self.assertTrue(CashDrawer.all_objects.filter(payment=payment).exists())
+        self.assertEqual(PaymentVoidAudit.objects.get(payment=payment).reason,
+            "Wrong supplier payment")
+
+    def test_deleting_issued_cheque_restores_supplier_bill_debt_once(self):
+        self.pay(method="cheque", cheques=[{
+            "cheque_no": "VOID-1", "bank_name": "BOC", "amount": "4000",
+            "received_date": "2026-06-02", "maturity_date": "2026-06-10",
+        }])
+        payment = Payment.objects.get(supplier_bill=self.bill)
+        self.client.post(
+            reverse("core:customer_payment_delete", args=[self.supplier.pk, payment.pk]),
+            {"reason": "Cheque recorded against wrong bill"},
+        )
+        self.refresh()
+        self.assertEqual((self.bill.paid_amount, self.bill.status, self.supplier.balance),
+            (Decimal("0"), SupplierBill.Status.UNPAID, Decimal("10000")))
+        self.assertFalse(Cheque.objects.exists())
+        self.assertFalse(Payment.objects.exists())
 
     def test_ledger_current_balance_matches_the_worked_example(self):
         self.pay(cash_amount="3000")

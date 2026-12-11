@@ -121,6 +121,11 @@ urlpatterns = [
         views.customer_payment_edit,
         name="customer_payment_edit",
     ),
+    path(
+        "customers/<int:pk>/ledger/payment/<int:payment_pk>/delete/",
+        views.customer_payment_delete,
+        name="customer_payment_delete",
+    ),
     # Bulk export: multiple customers' ledgers into one workbook, one sheet
     # each. Fed by the checkbox column on the customer list.
     path(

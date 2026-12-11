@@ -17,3 +17,5 @@ Grouping is done in memory before pagination and running-balance calculation. It
 Migrations 0039 and 0040 add a nullable payment link to cash-drawer entries and link unambiguous historical generated receipts. They do not change historical amounts, dates or balances. Ambiguous historical links are left untouched rather than guessed; entries with a known bill still consolidate by that bill's customer. Historical manual entries without customer identity remain separate.
 
 Regression tests cover receipt and outgoing-transfer grouping, different dates/customers/destinations, payment date validation, bill settlement and excess credit, individual edits, pagination, exports, migration matching, rendered scripts and permissions.
+
+Payment edits and voids, cheque amount corrections, and settlement corrections/cancellations are super-admin-only. Voiding a payment retains its audit history while removing its effects from active balances, bills, cash drawers, transfers, and cheque records.

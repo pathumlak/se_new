@@ -187,7 +187,7 @@ URL_PERMISSION_MAP = {
     "cheque_list": "cheques.view", "cheque_list_excel": "reports.export",
     "cheque_maturity_soon": "cheques.view", "cheque_bulk_status": "cheques.manage",
     "cheque_deposit": "cheques.manage", "cheque_hold": "cheques.manage",
-    "cheque_bounce": "cheques.manage", "cheque_edit": "cheques.manage",
+    "cheque_bounce": "cheques.manage",
     "cheque_delete": "cheques.manage", "cash_drawer": "cash_drawer.view",
     "cash_drawer_excel": "reports.export", "cash_drawer_insert": "cash_drawer.manage",
     "cash_drawer_adjust": "cash_drawer.manage", "cash_drawer_edit": "cash_drawer.manage",
@@ -293,7 +293,7 @@ TASK_SPECS = [
     ("orders", "Orders and Quotations", "orders.manage", "order", {
         "create": "order_create", "edit": "order_edit order_set_status", "delete": "order_delete"}),
     ("cheques", "Cheques", "cheques.manage", "cheque", {
-        "edit": "cheque_bulk_status cheque_deposit cheque_hold cheque_bounce cheque_edit", "delete": "cheque_delete"}),
+        "edit": "cheque_bulk_status cheque_deposit cheque_hold cheque_bounce", "delete": "cheque_delete"}),
     ("cash_drawer", "Cash Drawer", "cash_drawer.manage", "cashdrawer", {
         "create": "cash_drawer_insert", "edit": "cash_drawer_edit cash_drawer_adjust", "delete": "cash_drawer_delete"}),
     ("petty_cash", "Petty Cash and Expenses", "petty_cash.manage", "pettycashentry", {
@@ -329,7 +329,7 @@ for prefix, module, broad, model, operations in TASK_SPECS:
         for route in routes.split():
             URL_PERMISSION_MAP[route] = code
 # Do not offer raw-table or reserved administration grants as manager tasks.
-UNAVAILABLE_MANAGER_CODES = {"balances.set", "payments.delete", "audit.view", "database.manage", "user_management.view", "user_management.manage"}
+UNAVAILABLE_MANAGER_CODES = {"balances.set", "payments.edit", "payments.delete", "audit.view", "database.manage", "user_management.view", "user_management.manage"}
 ASSIGNABLE_CODES = {row[1] for row in PERMISSION_REGISTRY
                     if not row[1].startswith("data.") and row[1] not in UNAVAILABLE_MANAGER_CODES}
 

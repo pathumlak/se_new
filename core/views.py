@@ -116,6 +116,7 @@ from .models import (
     OversaleRecord,
     Payment,
     PaymentEditAudit,
+    PaymentVoidAudit,
     PettyCashEntry,
     PettyCashFund,
     PettyCashReimbursement,
@@ -3338,11 +3339,16 @@ def _ledger_rows(customer, from_date=None, to_date=None):
                 # ledger (see customer_payment_edit) — don't offer a link that
                 # would only bounce back with an error.
                 "payment_editable": (
-                    payment.method in {Payment.Method.CASH, Payment.Method.CHEQUE}
+                    payment.method in {
+                        Payment.Method.CASH,
+                        Payment.Method.CHEQUE,
+                        Payment.Method.TRANSFER,
+                    }
                     and not payment.cheques.filter(
                         status__in=[Cheque.Status.BOUNCED, Cheque.Status.HELD]
                     ).exists()
                 ),
+                "payment_deletable": payment.settlement_id is None,
                 "sort_time": payment.paid_at,
             }
         )
@@ -3375,6 +3381,18 @@ def _ledger_rows(customer, from_date=None, to_date=None):
                     "sale": payment.amount,
                     "credit": None,
                     "is_note": False,
+                    "payment_pk": payment.pk,
+                    "payment_editable": (
+                        payment.method in {
+                            Payment.Method.CASH,
+                            Payment.Method.CHEQUE,
+                            Payment.Method.TRANSFER,
+                        }
+                        and not payment.cheques.filter(
+                            status__in=[Cheque.Status.BOUNCED, Cheque.Status.HELD]
+                        ).exists()
+                    ),
+                    "payment_deletable": True,
                     "sort_time": payment.paid_at,
                 }
             )
@@ -3390,11 +3408,16 @@ def _ledger_rows(customer, from_date=None, to_date=None):
                     "is_note": False,
                     "payment_pk": payment.pk,
                     "payment_editable": (
-                        payment.method in {Payment.Method.CASH, Payment.Method.CHEQUE}
+                        payment.method in {
+                            Payment.Method.CASH,
+                            Payment.Method.CHEQUE,
+                            Payment.Method.TRANSFER,
+                        }
                         and not payment.cheques.filter(
                             status__in=[Cheque.Status.BOUNCED, Cheque.Status.HELD]
                         ).exists()
                     ),
+                    "payment_deletable": True,
                     "sort_time": payment.paid_at,
                 }
             )
@@ -3462,6 +3485,18 @@ def _ledger_rows(customer, from_date=None, to_date=None):
                 "sale": payment.amount,
                 "credit": None,
                 "is_note": False,
+                "payment_pk": payment.pk,
+                "payment_editable": (
+                    payment.method in {
+                        Payment.Method.CASH,
+                        Payment.Method.CHEQUE,
+                        Payment.Method.TRANSFER,
+                    }
+                    and not payment.cheques.filter(
+                        status__in=[Cheque.Status.BOUNCED, Cheque.Status.HELD]
+                    ).exists()
+                ),
+                "payment_deletable": True,
                 "sort_time": payment.paid_at,
             }
         )
@@ -3722,12 +3757,13 @@ def customer_ledger(request, pk):
                 "reason": "",
             })
     edit_id = request.GET.get("edit_payment", "")
-    if edit_id.isdigit():
+    if edit_id.isdigit() and request.user.role == User.Role.SUPER_ADMIN:
         edit_payment = next(
             (payment for payment in Payment.objects.filter(
-                Q(bill__customer=customer) | Q(customer=customer),
+                Q(bill__customer=customer)
+                | Q(supplier_bill__supplier=customer)
+                | Q(customer=customer),
                 pk=int(edit_id),
-                method__in=[Payment.Method.CASH, Payment.Method.CHEQUE],
                 settlement__isnull=True,
             ).exclude(
                 cheques__status__in=[Cheque.Status.BOUNCED, Cheque.Status.HELD]
@@ -3776,6 +3812,7 @@ def customer_ledger(request, pk):
             "current_balance": current_balance,
             "edit_payment": edit_payment,
             "edit_form": edit_form,
+            "can_manage_payments": request.user.role == User.Role.SUPER_ADMIN,
             "edit_opening": edit_opening,
             "opening_form": opening_form,
         },
@@ -3832,25 +3869,111 @@ def customer_opening_balance_edit(request, pk):
     return redirect("core:customer_ledger", pk=customer.pk)
 
 
-@login_required
+def _payment_customer_id(payment):
+    if payment.bill_id:
+        return payment.bill.customer_id
+    if payment.supplier_bill_id:
+        return payment.supplier_bill.supplier_id
+    return payment.customer_id
+
+
+def _payment_is_outgoing(payment):
+    if payment.supplier_bill_id:
+        return True
+    return bool(
+        not payment.bill_id
+        and not payment.settlement_id
+        and payment.customer_id
+        and payment.customer.is_supplier
+    )
+
+
+def _payment_drawer_entries(payment):
+    """Return linked drawer rows, safely linking uniquely identifiable legacy rows."""
+    entries = list(payment.drawer_entries.select_for_update())
+    if entries or payment.method != Payment.Method.CASH:
+        return entries
+
+    outgoing = _payment_is_outgoing(payment)
+    if outgoing and payment.account:
+        return entries
+
+    if payment.bill_id:
+        bill = payment.bill
+        label = f"Bill #{bill.bill_number or bill.pk}"
+        scope = {"bill_id": bill.pk}
+        cash_reason = f"{label} cash"
+        transfer_reason = f"{label} cash to {payment.get_account_display()}"
+        cash_type = CashDrawer.TxnType.IN
+    elif payment.supplier_bill_id:
+        label = f"Supplier Bill #{payment.supplier_bill_id}"
+        scope = {"supplier_bill_id": payment.supplier_bill_id}
+        cash_reason = f"{label} cash"
+        cash_type = CashDrawer.TxnType.OUT
+        transfer_reason = None
+    elif payment.customer_id:
+        label = (
+            f"Supplier settlement · {payment.customer.name}"
+            if outgoing
+            else f"Settlement · {payment.customer.name}"
+        )
+        scope = {"bill__isnull": True, "supplier_bill__isnull": True}
+        cash_reason = f"{label} cash"
+        cash_type = CashDrawer.TxnType.OUT if outgoing else CashDrawer.TxnType.IN
+        transfer_reason = f"{label} cash to {payment.get_account_display()}"
+    else:
+        return entries
+
+    expected = [(cash_type, cash_reason)]
+    if payment.account and transfer_reason:
+        expected.append((CashDrawer.TxnType.TRANSFER, transfer_reason))
+
+    for txn_type, reason in expected:
+        matches = CashDrawer.all_objects.select_for_update().filter(
+            payment__isnull=True,
+            amount=payment.amount,
+            txn_type=txn_type,
+            reason=reason,
+            **scope,
+        )
+        count = matches.count()
+        if count > 1:
+            raise BillError(
+                "Matching legacy cash-drawer rows are ambiguous; reconcile them before "
+                "changing this payment."
+            )
+        if count == 1:
+            entry = matches.get()
+            entry.payment = payment
+            entry.save(update_fields=["payment"])
+            entries.append(entry)
+    return entries
+
+
 @require_POST
+@super_admin_required
 def customer_payment_edit(request, pk, payment_pk):
-    """Edit one visible cash/cheque payment and rebuild the ledger on reload."""
+    """Correct a payment and all of its accounting records atomically."""
     customer = get_object_or_404(_customers(), pk=pk)
     form = PaymentEditForm(request.POST)
     payment = get_object_or_404(
-        Payment.objects.select_related("bill", "customer"), pk=payment_pk
+        Payment.objects.select_related(
+            "bill", "bill__customer", "supplier_bill", "supplier_bill__supplier", "customer"
+        ),
+        pk=payment_pk,
     )
-    payment_customer_id = payment.bill.customer_id if payment.bill_id else payment.customer_id
-    if payment_customer_id != customer.pk or payment.method not in {
-        Payment.Method.CASH, Payment.Method.CHEQUE
-    }:
-        messages.error(request, "Only this customer's cash or cheque payments can be edited.")
+    if _payment_customer_id(payment) != customer.pk:
+        messages.error(request, "That payment does not belong to this account.")
         return redirect("core:customer_ledger", pk=customer.pk)
     if payment.settlement_id:
         return redirect("core:customer_settlement_edit", pk=payment.settlement_id)
-    if payment.cheques.filter(status__in=[Cheque.Status.BOUNCED, Cheque.Status.HELD]).exists():
-        messages.error(request, "A returned or held cheque cannot be edited from the ledger.")
+    if payment.cheques.filter(
+        status__in=[Cheque.Status.BOUNCED, Cheque.Status.HELD]
+    ).exists():
+        messages.error(
+            request,
+            "A returned or held cheque cannot be edited here; correct its settlement instead.",
+        )
         return redirect("core:customer_ledger", pk=customer.pk)
     if not form.is_valid():
         messages.error(request, f"Payment not saved: {form.errors.as_text()}")
@@ -3859,30 +3982,45 @@ def customer_payment_edit(request, pk, payment_pk):
     data = form.cleaned_data
     new_date, new_amount = data["paid_date"], data["amount"]
     with transaction.atomic():
-        payment = Payment.objects.select_for_update().select_related("bill").get(pk=payment.pk)
+        payment = Payment.objects.select_for_update().select_related(
+            "bill", "bill__customer", "supplier_bill", "supplier_bill__supplier", "customer"
+        ).get(pk=payment.pk, is_voided=False)
+        drawer_entries = _payment_drawer_entries(payment)
+        outgoing = _payment_is_outgoing(payment)
         original_date = timezone.localtime(payment.paid_at).date()
         original_amount = payment.amount
         delta = new_amount - original_amount
         if delta:
-            Customer.objects.filter(pk=customer.pk).update(balance=F("balance") + delta)
+            Customer.objects.filter(pk=customer.pk).update(
+                balance=F("balance") + (-delta if outgoing else delta)
+            )
             if payment.bill_id:
                 Bill.objects.filter(pk=payment.bill_id).update(
                     paid_amount=F("paid_amount") + delta,
                     balance_change=F("balance_change") + delta,
                 )
-            Payment.objects.filter(pk=payment.pk).update(amount=new_amount)
-            payment.amount = new_amount
+            elif payment.supplier_bill_id:
+                SupplierBill.objects.filter(pk=payment.supplier_bill_id).update(
+                    paid_amount=F("paid_amount") + delta
+                )
 
         payment.paid_at = timezone.localtime(payment.paid_at).replace(
             year=new_date.year, month=new_date.month, day=new_date.day
         )
+        payment.amount = new_amount
         payment.save(update_fields=["amount", "paid_at"])
         payment.cheques.update(amount=new_amount, received_date=new_date)
-        payment.drawer_entries.update(amount=new_amount, txn_date=new_date)
-        CashTransfer.objects.filter(payment=payment).update(amount=new_amount, transferred_at=payment.paid_at)
+        for entry in drawer_entries:
+            entry.amount = new_amount
+            entry.txn_date = new_date
+            entry.save(update_fields=["amount", "txn_date"])
+        payment.transfers.update(amount=new_amount, transferred_at=payment.paid_at)
         if payment.bill_id:
             payment.bill.refresh_from_db()
             _refresh_bill_status(payment.bill)
+        elif payment.supplier_bill_id:
+            payment.supplier_bill.refresh_from_db()
+            _refresh_supplier_bill_status(payment.supplier_bill)
         PaymentEditAudit.objects.create(
             payment=payment,
             original_date=original_date,
@@ -3893,7 +4031,102 @@ def customer_payment_edit(request, pk, payment_pk):
             edited_by=request.user,
         )
 
-    messages.success(request, "Payment updated and ledger balances recalculated.")
+    messages.success(
+        request,
+        "Payment updated; the account balance, bill status, drawer and ledger were synchronized.",
+    )
+    return redirect("core:customer_ledger", pk=customer.pk)
+
+
+@require_POST
+@super_admin_required
+def customer_payment_delete(request, pk, payment_pk):
+    """Void one payment without erasing its accounting history."""
+    customer = get_object_or_404(_customers(), pk=pk)
+    payment = get_object_or_404(
+        Payment.objects.select_related(
+            "bill", "bill__customer", "supplier_bill", "supplier_bill__supplier", "customer"
+        ),
+        pk=payment_pk,
+    )
+    if _payment_customer_id(payment) != customer.pk:
+        messages.error(request, "That payment does not belong to this account.")
+        return redirect("core:customer_ledger", pk=customer.pk)
+    if payment.settlement_id:
+        messages.error(
+            request,
+            "This receipt is part of a customer settlement; cancel the settlement instead.",
+        )
+        return redirect("core:customer_settlement_detail", pk=payment.settlement_id)
+    if payment.cheques.filter(status=Cheque.Status.DEPOSITED).exists():
+        messages.error(
+            request,
+            "A deposited cheque cannot be deleted because it has been lodged with the bank.",
+        )
+        return redirect("core:customer_ledger", pk=customer.pk)
+
+    reason = request.POST.get("reason", "").strip()
+    if not reason or len(reason) > 500:
+        messages.error(request, "Enter a reason (up to 500 characters) to void this payment.")
+        return redirect("core:customer_ledger", pk=customer.pk)
+
+    with transaction.atomic():
+        payment = Payment.objects.select_for_update().select_related(
+            "bill", "bill__customer", "supplier_bill", "supplier_bill__supplier", "customer"
+        ).get(pk=payment.pk, is_voided=False)
+        Customer.objects.select_for_update().get(pk=customer.pk)
+        _payment_drawer_entries(payment)
+        cheques = list(Cheque.all_objects.select_for_update().filter(payment=payment))
+        outgoing = _payment_is_outgoing(payment)
+        if cheques:
+            balance_effect = sum(
+                (_cheque_balance_effect(cheque, cheque.status, cheque.amount) for cheque in cheques),
+                ZERO,
+            )
+        else:
+            balance_effect = -payment.amount if outgoing else payment.amount
+
+        Customer.objects.filter(pk=customer.pk).update(
+            balance=F("balance") - balance_effect
+        )
+        if payment.bill_id:
+            Bill.objects.filter(pk=payment.bill_id).update(
+                paid_amount=F("paid_amount") - payment.amount,
+                balance_change=F("balance_change") - balance_effect,
+            )
+            payment.bill.refresh_from_db()
+            _refresh_bill_status(payment.bill)
+        elif payment.supplier_bill_id:
+            paid_effect = (
+                sum(
+                    (_cheque_credit(cheque.status, cheque.amount) for cheque in cheques),
+                    ZERO,
+                )
+                if cheques
+                else payment.amount
+            )
+            SupplierBill.objects.filter(pk=payment.supplier_bill_id).update(
+                paid_amount=F("paid_amount") - paid_effect
+            )
+            payment.supplier_bill.refresh_from_db()
+            _refresh_supplier_bill_status(payment.supplier_bill)
+
+        PaymentVoidAudit.objects.create(
+            payment=payment,
+            payment_reference=payment.pk,
+            method=payment.method,
+            amount=payment.amount,
+            paid_date=timezone.localtime(payment.paid_at).date(),
+            reason=reason,
+            voided_by=request.user,
+        )
+        payment.is_voided = True
+        payment.save(update_fields=["is_voided"])
+
+    messages.success(
+        request,
+        "Payment voided; its active balance, bill, drawer and ledger entries were reversed.",
+    )
     return redirect("core:customer_ledger", pk=customer.pk)
 
 
@@ -5897,6 +6130,10 @@ def _move_balance_for_cheque(cheque, was_status, was_amount):
         Customer.objects.filter(pk=cheque.customer_id).update(
             balance=F("balance") + delta
         )
+        if cheque.bill_id:
+            Bill.objects.filter(pk=cheque.bill_id).update(
+                balance_change=F("balance_change") + delta
+            )
         _sync_supplier_bill_for_cheque(cheque, delta)
 
     if cheque.status == Cheque.Status.BOUNCED and was_status != Cheque.Status.BOUNCED:
@@ -6049,7 +6286,7 @@ def cheque_bounce(request, pk):
 
 
 @require_POST
-@task_permission_required
+@super_admin_required
 def cheque_delete(request, pk):
     """Remove a cheque that should never have been recorded.
 
@@ -6069,41 +6306,15 @@ def cheque_delete(request, pk):
         )
         return _redirect_back_to_cheques(request)
 
-    number = cheque.cheque_no
-    customer = cheque.customer
-    was_issued = cheque.is_issued
-
-    with transaction.atomic():
-        # Only a credited cheque has anything to take back; a held or bounced
-        # one was already reversed when it got that status.
-        delta = -_cheque_balance_effect(cheque, cheque.status, cheque.amount)
-        if delta:
-            Customer.objects.filter(pk=customer.pk).update(balance=F("balance") + delta)
-            _sync_supplier_bill_for_cheque(cheque, delta)
-
-        # The cheque hangs off the payment by CASCADE, so removing the payment
-        # removes both — the payment only ever existed to carry this cheque.
-        payment = cheque.payment
-        payment.delete()
-
-    customer.refresh_from_db()
-    if not delta:
-        note = ""
-    elif was_issued:
-        note = (
-            f" We owe {customer.name} {abs(delta):.2f} again — "
-            f"balance is now {customer.balance:.2f}."
-        )
-    else:
-        note = (
-            f" {customer.name} owes {abs(delta):.2f} again — "
-            f"balance is now {customer.balance:.2f}."
-        )
-    messages.success(request, f"Cheque {number} was deleted." + note)
-    return _redirect_back_to_cheques(request)
+    owner_id = _payment_customer_id(cheque.payment)
+    request.POST = request.POST.copy()
+    request.POST["reason"] = request.POST.get("reason", "").strip() or (
+        f"Cheque {cheque.cheque_no} deleted in error"
+    )
+    return customer_payment_delete(request, owner_id, cheque.payment_id)
 
 
-@login_required
+@super_admin_required
 def cheque_edit(request, pk):
     cheque = get_object_or_404(Cheque.objects.select_related("customer"), pk=pk)
     if cheque.payment.settlement_id:
@@ -6115,9 +6326,30 @@ def cheque_edit(request, pk):
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():
             cheque = form.save()
+            payment = Payment.objects.select_for_update().get(
+                pk=cheque.payment_id, is_voided=False
+            )
+            amount_delta = cheque.amount - was_amount
+            if amount_delta:
+                payment.amount = cheque.amount
+                payment.save(update_fields=["amount"])
+                if cheque.bill_id:
+                    Bill.objects.filter(pk=cheque.bill_id).update(
+                        paid_amount=F("paid_amount") + amount_delta
+                    )
+                    bill = Bill.objects.get(pk=cheque.bill_id)
+                    _refresh_bill_status(bill)
+                PaymentEditAudit.objects.create(
+                    payment=payment,
+                    original_date=timezone.localtime(payment.paid_at).date(),
+                    original_amount=payment.amount - amount_delta,
+                    new_date=cheque.received_date,
+                    new_amount=payment.amount,
+                    reason=form.cleaned_data["amount_change_reason"].strip(),
+                    edited_by=request.user,
+                )
             if cheque.received_date != was_received_date:
-                payment = Payment.objects.select_for_update().get(pk=cheque.payment_id)
-                payment.paid_at = payment.paid_at.replace(
+                payment.paid_at = timezone.localtime(payment.paid_at).replace(
                     year=cheque.received_date.year,
                     month=cheque.received_date.month,
                     day=cheque.received_date.day,
@@ -7408,6 +7640,7 @@ def _record_supplier_payments(bill, supplier, parts, when=None):
                 amount=parts["cash"],
                 reason=f"{source_label} cash",
                 supplier_bill=bill,
+                payment=payment,
             )
 
     for cheque in parts["cheques"]:
@@ -7729,10 +7962,17 @@ def supplier_bill_detail(request, pk):
         ),
         pk=pk,
     )
+    payments = Payment.objects.filter(supplier_bill=bill).prefetch_related(
+        "cheques", "transfers", "drawer_entries"
+    )
     return render(
         request,
         "core/supplier_bill_detail.html",
-        {"bill": bill, "items": bill.items.select_related("product")},
+        {
+            "bill": bill,
+            "items": bill.items.select_related("product"),
+            "payments": payments,
+        },
     )
 
 

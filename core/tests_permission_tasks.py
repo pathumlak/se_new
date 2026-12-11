@@ -126,7 +126,7 @@ class TaskPermissionTests(TestCase):
         self.client.force_login(self.admin)
         response=self.client.get(reverse('core:manager_permissions_for_user',args=[self.manager.pk]))
         self.assertContains(response,'value="production.create"')
-        for code in ['data.billitem.delete','database.manage','payments.delete','balances.set']:
+        for code in ['data.billitem.delete','database.manage','payments.edit','payments.delete','balances.set']:
             self.assertNotContains(response,f'value="{code}"')
 
     def test_customer_edit_does_not_allow_forged_balance(self):

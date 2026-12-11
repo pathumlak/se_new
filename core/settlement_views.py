@@ -8,7 +8,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from .decorators import task_permission_required
+from .decorators import super_admin_required, task_permission_required
 from .forms import CustomerSettlementForm
 from .models import Customer, CustomerSettlement, Payment, Cheque
 from .settlements import cancel_settlement, record_settlement, settlement_effect
@@ -75,7 +75,7 @@ def customer_settlement_detail(request, pk):
         'replacement': CustomerSettlement.objects.filter(replaces=settlement).first()})
 
 
-@task_permission_required
+@super_admin_required
 def customer_settlement_edit(request, pk):
     settlement = get_object_or_404(CustomerSettlement.objects.select_related('customer'), pk=pk)
     if settlement.status != CustomerSettlement.Status.ACTIVE:
@@ -85,7 +85,7 @@ def customer_settlement_edit(request, pk):
 
 
 @require_POST
-@task_permission_required
+@super_admin_required
 def customer_settlement_cancel(request, pk):
     get_object_or_404(CustomerSettlement, pk=pk)
     try:

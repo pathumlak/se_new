@@ -10,13 +10,13 @@ Pending, deposited and held cheques remain credited according to the existing ap
 
 ## Corrections and cancellation
 
-Open the settlement reference in the ledger or drawer. **Correct settlement** requires a reason and atomically replaces the active receipt. **Cancel settlement** requires a reason and removes its current credit. Original settlements, payment-method records and audits remain available in history. Repeated submissions use a unique form token and cannot post the same receipt twice; repeated cancellations do not reverse money twice.
+Open the settlement reference in the ledger or drawer. Only a super-admin can **correct** or **cancel** a settlement. Correction requires a reason and atomically replaces the active receipt; cancellation requires a reason and reverses its current credit. Original settlements, payment-method records and audits remain available in history. Repeated submissions use a unique form token and cannot post the same receipt twice; repeated cancellations do not reverse money twice.
 
 Corrections retain the status of cheques carried over from the original form, including returned cheques. Add a new cheque row when replacing an instrument. Editing/deleting an individual settlement cheque or payment through a legacy route redirects to the common settlement workflow.
 
 Active accounting querysets exclude cancelled/corrected settlement components. `all_objects` on Payment, CashDrawer, CashTransfer and Cheque retains the complete audit history. New reporting code should use `objects` for live financial totals and use `all_objects` only for history.
 
-Permissions reuse the existing tasks: `billing.settle` to create, `billing.partial_payments` to underpay an outstanding balance, `balances.view` to view receipts and `payments.edit` to correct or cancel them. Existing cheque-status permissions continue to apply.
+Permissions reuse the existing tasks: `billing.settle` to create, `billing.partial_payments` to underpay an outstanding balance and `balances.view` to view receipts. Correction and cancellation are super-admin-only; cheque-status permissions continue to apply.
 
 ## Deployment
 

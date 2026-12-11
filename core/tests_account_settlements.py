@@ -238,9 +238,10 @@ class AccountSettlementTests(TestCase):
         create=self.client.post(self.url,self.payload(cash_amount='1000'))
         self.assertEqual(create.status_code,403)
         PermissionAssignment.objects.create(user=manager,permission=PermissionDefinition.objects.get(codename='balances.view'),granted_by=self.admin)
+        PermissionAssignment.objects.create(user=manager,permission=PermissionDefinition.objects.get(codename='payments.edit'),granted_by=self.admin)
         self.assertEqual(self.client.get(reverse('core:customer_settlement_detail',args=[s.pk])).status_code,200)
-        self.assertEqual(self.client.post(reverse('core:customer_settlement_cancel',args=[s.pk]),{'reason':'Not authorized'}).status_code,403)
-        self.assertEqual(self.client.get(reverse('core:customer_settlement_edit',args=[s.pk])).status_code,403)
+        self.assertEqual(self.client.post(reverse('core:customer_settlement_cancel',args=[s.pk]),{'reason':'Not authorized'}).status_code,302)
+        self.assertEqual(self.client.get(reverse('core:customer_settlement_edit',args=[s.pk])).status_code,302)
         self.assert_balance('-149000','1000')
 
     def test_cash_sent_to_bank_has_two_legs_and_no_net_drawer_change(self):

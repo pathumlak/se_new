@@ -638,18 +638,28 @@ class SettlementAudit(models.Model):
 class ActiveSettlementPaymentManager(models.Manager):
     """Voided records remain in all_objects for audit, outside live accounting."""
     def get_queryset(self):
-        return super().get_queryset().filter(models.Q(settlement__isnull=True) | models.Q(settlement__status="active"))
+        return super().get_queryset().filter(
+            models.Q(is_voided=False)
+            & (models.Q(settlement__isnull=True) | models.Q(settlement__status="active"))
+        )
 
 
 class ActiveSettlementRecordManager(models.Manager):
     def get_queryset(self):
-        return super().get_queryset().filter(models.Q(payment__settlement__isnull=True) | models.Q(payment__settlement__status="active"))
+        return super().get_queryset().filter(
+            (models.Q(payment__isnull=True) | models.Q(payment__is_voided=False))
+            & (
+                models.Q(payment__settlement__isnull=True)
+                | models.Q(payment__settlement__status="active")
+            )
+        )
 
 
 class Payment(models.Model):
     objects = ActiveSettlementPaymentManager()
     all_objects = models.Manager()
     settlement = models.ForeignKey(CustomerSettlement, null=True, blank=True, on_delete=models.PROTECT, related_name="payments")
+    is_voided = models.BooleanField(default=False, editable=False)
 
     class Method(models.TextChoices):
         CASH = "cash", "Cash"
@@ -725,6 +735,32 @@ class PaymentEditAudit(models.Model):
         User,
         on_delete=models.PROTECT,
         related_name="payment_edit_audits",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
+class PaymentVoidAudit(models.Model):
+    """Immutable history for a payment removed from active accounting."""
+
+    payment = models.ForeignKey(
+        Payment,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="void_audits",
+    )
+    payment_reference = models.PositiveIntegerField()
+    method = models.CharField(max_length=20)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    paid_date = models.DateField()
+    reason = models.CharField(max_length=500)
+    voided_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="payment_void_audits",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -865,6 +865,12 @@ class ChequeForm(forms.ModelForm):
         label="Reason for received-date change",
         widget=forms.TextInput(attrs={"class": INPUT_CLASSES}),
     )
+    amount_change_reason = forms.CharField(
+        required=False,
+        max_length=500,
+        label="Reason for amount change",
+        widget=forms.TextInput(attrs={"class": INPUT_CLASSES}),
+    )
 
     class Meta:
         model = Cheque
@@ -943,6 +949,18 @@ class ChequeForm(forms.ModelForm):
             self.add_error(
                 "received_date_change_reason",
                 "A reason is required when changing the received date.",
+            )
+
+        amount = cleaned.get("amount")
+        if (
+            amount is not None
+            and self.instance.pk
+            and amount != self.instance.amount
+            and not cleaned.get("amount_change_reason", "").strip()
+        ):
+            self.add_error(
+                "amount_change_reason",
+                "A reason is required when changing the payment amount.",
             )
 
         # A returned cheque without a re-presentation date is a dead end: the

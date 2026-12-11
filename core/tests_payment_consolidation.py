@@ -9,7 +9,11 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
-from .models import (User, Customer, Category, Product, Bill, Payment, CashDrawer, CashTransfer, Cheque)
+from .models import (
+    User, Customer, Category, Product, Bill, Payment, PaymentEditAudit,
+    PaymentVoidAudit, CashDrawer, CashTransfer, Cheque, PermissionAssignment,
+    PermissionDefinition,
+)
 from .views import (_save_bill, _ledger_rows, _record_payments,
                     _cash_drawer_balance, _customer_ledger_period_slice)
 from .payment_display import cash_drawer_rows
@@ -178,6 +182,106 @@ class DailyReceiptTests(TestCase):
         self.assertEqual(list(payment.drawer_entries.values_list('amount',flat=True)),[25,25])
         self.assertEqual(_cash_drawer_balance(),0)
         self.assertEqual(CashTransfer.objects.get().amount,25)
+
+    def test_voiding_payment_reverses_bill_balance_and_cash_drawer(self):
+        bill=self.bill(100)
+        self.pay(bill,40)
+        payment=Payment.objects.get()
+        response=self.client.post(
+            reverse('core:customer_payment_delete',args=[self.customer.pk,payment.pk]),
+            {'reason':'Duplicate receipt'},
+        )
+        self.assertEqual(response.status_code,302)
+        bill.refresh_from_db();self.customer.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertTrue(payment.is_voided)
+        self.assertFalse(Payment.objects.exists())
+        self.assertTrue(Payment.all_objects.filter(pk=payment.pk).exists())
+        self.assertEqual((bill.paid_amount,bill.status),(Decimal('0'),Bill.Status.UNPAID))
+        self.assertEqual(self.customer.balance,Decimal('-100'))
+        self.assertFalse(CashDrawer.objects.exists())
+        self.assertTrue(CashDrawer.all_objects.filter(payment=payment).exists())
+        audit=PaymentVoidAudit.objects.get(payment=payment)
+        self.assertEqual((audit.reason,audit.voided_by),('Duplicate receipt',self.admin))
+        self.assertFalse(any(row.get('payment_pk') for row in _ledger_rows(self.customer)))
+
+    def test_payment_edits_and_deletes_are_super_admin_only(self):
+        bill=self.bill(100)
+        self.pay(bill,40)
+        payment=Payment.objects.get()
+        manager=User.objects.create_user('payment-manager',role='manager')
+        permission=PermissionDefinition.objects.get(codename='payments.edit')
+        PermissionAssignment.objects.create(
+            user=manager,permission=permission,granted_by=self.admin
+        )
+        self.client.force_login(manager)
+        data={'paid_date':self.day.isoformat(),'amount':'25','reason':'Not allowed'}
+        self.client.post(
+            reverse('core:customer_payment_edit',args=[self.customer.pk,payment.pk]),data
+        )
+        self.client.post(
+            reverse('core:customer_payment_delete',args=[self.customer.pk,payment.pk]),
+            {'reason':'Not allowed'},
+        )
+        payment.refresh_from_db();bill.refresh_from_db();self.customer.refresh_from_db()
+        self.assertEqual((payment.amount,bill.paid_amount,self.customer.balance),
+            (Decimal('40'),Decimal('40'),Decimal('-60')))
+        self.assertFalse(PaymentEditAudit.objects.exists())
+        self.assertFalse(PaymentVoidAudit.objects.exists())
+
+    def test_cheque_edits_and_deletes_are_super_admin_only(self):
+        bill=self.bill(100)
+        self.pay(
+            bill,30,method='cheque',cheque_no='PAY-ADMIN',bank_name='BOC',
+            maturity_date=(self.day+timedelta(days=10)).isoformat(),
+        )
+        payment=Payment.objects.get()
+        cheque=Cheque.objects.get(payment=payment)
+        manager=User.objects.create_user('cheque-manager',role='manager')
+        permission=PermissionDefinition.objects.get(codename='cheques.manage')
+        PermissionAssignment.objects.create(
+            user=manager,permission=permission,granted_by=self.admin
+        )
+        self.client.force_login(manager)
+        self.client.post(
+            reverse('core:cheque_edit',args=[cheque.pk]),
+            {'amount':'35.00','amount_change_reason':'Not allowed'},
+        )
+        self.client.post(reverse('core:cheque_delete',args=[cheque.pk]))
+        payment.refresh_from_db();cheque.refresh_from_db();bill.refresh_from_db();self.customer.refresh_from_db()
+        self.assertEqual((payment.amount,cheque.amount,bill.paid_amount,self.customer.balance),
+            (Decimal('30'),Decimal('30'),Decimal('30'),Decimal('-70')))
+        self.assertFalse(PaymentEditAudit.objects.exists())
+
+    def test_cheque_amount_edit_updates_payment_bill_and_customer_balance(self):
+        bill=self.bill(100)
+        self.pay(
+            bill,30,method='cheque',cheque_no='PAY-1',bank_name='BOC',
+            maturity_date=(self.day+timedelta(days=10)).isoformat(),
+        )
+        payment=Payment.objects.get()
+        cheque=Cheque.objects.get(payment=payment)
+        response=self.client.post(
+            reverse('core:cheque_edit',args=[cheque.pk]),
+            {
+                'cheque_no':cheque.cheque_no,
+                'bank_name':cheque.bank_name,
+                'branch':cheque.branch,
+                'acc_no':cheque.acc_no,
+                'amount':'35.00',
+                'amount_change_reason':'Corrected cheque amount',
+                'received_date':cheque.received_date.isoformat(),
+                'maturity_date':cheque.maturity_date.isoformat(),
+                'status':cheque.status,
+                'bounce_new_date':'',
+            },
+        )
+        self.assertEqual(response.status_code,302)
+        payment.refresh_from_db();cheque.refresh_from_db();bill.refresh_from_db();self.customer.refresh_from_db()
+        self.assertEqual((payment.amount,cheque.amount,bill.paid_amount,self.customer.balance),
+            (Decimal('35'),Decimal('35'),Decimal('35'),Decimal('-65')))
+        self.assertEqual(PaymentEditAudit.objects.get(payment=payment).reason,
+            'Corrected cheque amount')
 
     def test_repeatedly_viewing_reports_does_not_duplicate_payment_or_change_balance(self):
         bill=self.bill();self.pay(bill,20);self.pay(bill,30)
