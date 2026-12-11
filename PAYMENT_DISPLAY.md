@@ -19,3 +19,5 @@ Migrations 0039 and 0040 add a nullable payment link to cash-drawer entries and 
 Regression tests cover receipt and outgoing-transfer grouping, different dates/customers/destinations, payment date validation, bill settlement and excess credit, individual edits, pagination, exports, migration matching, rendered scripts and permissions.
 
 Payment edits and voids, cheque amount corrections, and settlement corrections/cancellations are super-admin-only. Voiding a payment retains its audit history while removing its effects from active balances, bills, cash drawers, transfers, and cheque records.
+
+Supplier bill payments also accept a fixed-amount or percentage discount. Percentage discounts are calculated against the current outstanding balance; the discount counts toward settling the bill, requires a reason, appears in the supplier ledger and bill history, and is reversed if its linked payment is voided.

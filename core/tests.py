@@ -5624,7 +5624,11 @@ class SupplierBillPaymentTests(UserFactoryMixin, TestCase):
             total_amount=Decimal("10000.00"), status=SupplierBill.Status.UNPAID,
         )
 
-    def pay(self, method="cash", cash_amount="", cash_account="", cheques=None, bill=None, follow=False):
+    def pay(
+        self, method="cash", cash_amount="", cash_account="", cheques=None,
+        bill=None, follow=False, discount_type="amount", discount_value="",
+        discount_reason="",
+    ):
         return self.client.post(
             reverse("core:supplier_bill_pay", args=[(bill or self.bill).pk]),
             {
@@ -5632,6 +5636,9 @@ class SupplierBillPaymentTests(UserFactoryMixin, TestCase):
                 "cash_amount": cash_amount,
                 "cash_account": cash_account,
                 "cheques_json": json.dumps(cheques or []),
+                "discount_type": discount_type,
+                "discount_value": discount_value,
+                "discount_reason": discount_reason,
             },
             follow=follow,
         )
@@ -5659,6 +5666,100 @@ class SupplierBillPaymentTests(UserFactoryMixin, TestCase):
         self.assertEqual(self.bill.remaining_balance, Decimal("0.00"))
         self.assertEqual(self.bill.status, SupplierBill.Status.PAID)
         self.assertEqual(self.supplier.balance, Decimal("0.00"))
+
+    def test_percentage_discount_applies_to_remaining_balance_and_clears_bill(self):
+        response = self.pay(
+            cash_amount="9000",
+            discount_type="percent",
+            discount_value="10",
+            discount_reason="Supplier settlement discount",
+        )
+        self.assertEqual(
+            response.status_code,
+            302,
+            response.content.decode()[:2000],
+        )
+        self.refresh()
+        self.assertEqual(self.bill.paid_amount, Decimal("9000.00"))
+        self.assertEqual(self.bill.payment_discount_amount, Decimal("1000.00"))
+        self.assertEqual(self.bill.remaining_balance, Decimal("0.00"))
+        self.assertEqual(self.bill.status, SupplierBill.Status.PAID)
+        self.assertEqual(self.supplier.balance, Decimal("0.00"))
+        self.assertEqual(CashDrawer.objects.get().amount, Decimal("9000.00"))
+        discount = self.bill.payment_discounts.get()
+        self.assertEqual(
+            (discount.amount, discount.percent, discount.reason),
+            (Decimal("1000.00"), Decimal("10"), "Supplier settlement discount"),
+        )
+        from . import views
+        rows = views._ledger_rows(self.supplier)
+        self.assertEqual(rows[-1]["balance"], Decimal("0.00"))
+        self.assertTrue(any("Supplier Bill Discount" in row["description"] for row in rows))
+
+    def test_fixed_discount_reduces_the_outstanding_balance(self):
+        self.pay(
+            cash_amount="2000",
+            discount_value="500",
+            discount_reason="Price adjustment",
+        )
+        self.refresh()
+        self.assertEqual(self.bill.payment_discount_amount, Decimal("500.00"))
+        self.assertEqual(self.bill.remaining_balance, Decimal("7500.00"))
+        self.assertEqual(self.bill.status, SupplierBill.Status.PARTIAL)
+        self.assertEqual(self.supplier.balance, Decimal("7500.00"))
+
+    def test_payment_page_exposes_discount_modes_and_reason(self):
+        response = self.client.get(
+            reverse("core:supplier_bill_pay", args=[self.bill.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="discount-mode-amount"')
+        self.assertContains(response, 'id="discount-mode-percent"')
+        self.assertContains(response, "Discount reason")
+        self.assertContains(response, "discount_value")
+
+    def test_discount_requires_a_reason(self):
+        self.pay(cash_amount="2000", discount_value="500")
+        self.assertFalse(Payment.objects.exists())
+        self.refresh()
+        self.assertEqual(self.bill.payment_discount_amount, Decimal("0.00"))
+        self.assertEqual(self.supplier.balance, Decimal("10000.00"))
+
+    def test_payment_discount_cannot_over_settle_or_exceed_balance(self):
+        self.pay(
+            cash_amount="9500",
+            discount_value="1000",
+            discount_reason="Too much",
+        )
+        self.assertFalse(Payment.objects.exists())
+        self.refresh()
+        self.assertEqual(self.bill.payment_discount_amount, Decimal("0.00"))
+        self.assertEqual(self.bill.paid_amount, Decimal("0.00"))
+        self.assertEqual(self.supplier.balance, Decimal("10000.00"))
+
+    def test_voiding_discounted_payment_reverses_discount_and_audit_stays(self):
+        self.pay(
+            cash_amount="9000",
+            discount_type="percent",
+            discount_value="10",
+            discount_reason="Settlement discount",
+        )
+        payment = Payment.objects.get(supplier_bill=self.bill)
+        discount = self.bill.payment_discounts.get()
+        self.client.post(
+            reverse("core:customer_payment_delete", args=[self.supplier.pk, payment.pk]),
+            {"reason": "Payment entered in error"},
+        )
+        self.refresh()
+        discount.refresh_from_db()
+        self.assertEqual(
+            (self.bill.paid_amount, self.bill.payment_discount_amount,
+             self.bill.remaining_balance, self.bill.status, self.supplier.balance),
+            (Decimal("0.00"), Decimal("0.00"), Decimal("10000.00"),
+             SupplierBill.Status.UNPAID, Decimal("10000.00")),
+        )
+        self.assertIsNotNone(discount.reversed_at)
+        self.assertEqual(discount.reversal_reason, "Payment entered in error")
 
     def test_two_partial_payments_add_up(self):
         self.pay(cash_amount="3000")

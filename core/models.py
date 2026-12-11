@@ -981,6 +981,9 @@ class SupplierBill(models.Model):
         max_digits=6, decimal_places=2, null=True, blank=True
     )
     paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    payment_discount_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=0
+    )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.UNPAID
     )
@@ -994,10 +997,8 @@ class SupplierBill(models.Model):
 
     @property
     def remaining_balance(self):
-        """What we still owe on this bill. Mirrors Bill.remaining_balance —
-        there's no settled_amount on the supplier side, so it's just the
-        total less what's been paid."""
-        return self.total_amount - self.paid_amount
+        """What we still owe after payments and recorded payment discounts."""
+        return self.total_amount - self.paid_amount - self.payment_discount_amount
 
 
 class SupplierBillEditAudit(models.Model):
@@ -1026,6 +1027,47 @@ class SupplierBillEditAudit(models.Model):
 
     def __str__(self):
         return f"Supplier Bill #{self.supplier_bill_id} edited {self.edit_date}"
+
+
+class SupplierBillPaymentDiscount(models.Model):
+    """A supplier-approved discount applied while paying a supplier bill."""
+
+    supplier_bill = models.ForeignKey(
+        SupplierBill,
+        on_delete=models.CASCADE,
+        related_name="payment_discounts",
+    )
+    payment = models.OneToOneField(
+        Payment,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="supplier_bill_discount",
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    reason = models.CharField(max_length=255)
+    applied_at = models.DateTimeField(auto_now_add=True)
+    applied_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="supplier_bill_payment_discounts",
+    )
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    reversed_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="reversed_supplier_bill_payment_discounts",
+    )
+    reversal_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["-applied_at", "-pk"]
+
+    def __str__(self):
+        return f"Supplier Bill #{self.supplier_bill_id} discount {self.amount}"
 
 
 class SupplierBillItem(models.Model):

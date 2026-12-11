@@ -1,5 +1,5 @@
 import json
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django import forms
 from django.db.models import Q
@@ -1564,7 +1564,62 @@ class SupplierBillPaymentForm(PaymentBreakdownForm):
 
     # Supplier payments keep their existing (today-dated) behaviour.
     settlement_date = None
-    pass
+    discount_type = forms.ChoiceField(
+        choices=[("amount", "Amount"), ("percent", "Percent")],
+        initial="amount",
+        widget=forms.HiddenInput(),
+    )
+    discount_value = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0"),
+        required=False,
+        widget=forms.NumberInput(
+            attrs={"class": INPUT_CLASSES, "step": "0.01", "min": "0"}
+        ),
+    )
+    discount_reason = forms.CharField(
+        max_length=255,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": INPUT_CLASSES, "placeholder": "Why is this discount given?"}
+        ),
+    )
+
+    def __init__(self, *args, remaining_balance=Decimal("0"), **kwargs):
+        self.remaining_balance = remaining_balance
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        cleaned = super().clean()
+        discount_type = cleaned.get("discount_type") or "amount"
+        value = cleaned.get("discount_value") or Decimal("0")
+        if discount_type == "percent":
+            if value > Decimal("100"):
+                self.add_error("discount_value", "A percentage discount can't exceed 100%.")
+            percent = value
+            amount = (self.remaining_balance * value / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        else:
+            percent = Decimal("0")
+            amount = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        if amount > self.remaining_balance:
+            self.add_error("discount_value", "The discount can't exceed the remaining balance.")
+        if amount > 0 and not (cleaned.get("discount_reason") or "").strip():
+            self.add_error("discount_reason", "Give a reason for the discount.")
+
+        total_paid = cleaned.get("_total_paid", Decimal("0"))
+        if amount > 0 and total_paid + amount > self.remaining_balance:
+            raise forms.ValidationError(
+                "Payment plus discount can't exceed the remaining bill balance."
+            )
+
+        cleaned["_discount_amount"] = amount
+        cleaned["_discount_percent"] = percent
+        cleaned["discount_reason"] = (cleaned.get("discount_reason") or "").strip()
+        return cleaned
 
 
 class PettyCashExpenseForm(forms.ModelForm):

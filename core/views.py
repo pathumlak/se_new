@@ -128,6 +128,7 @@ from .models import (
     SupplierBill,
     SupplierBillEditAudit,
     SupplierBillItem,
+    SupplierBillPaymentDiscount,
     User,
     PermissionAssignment,
     PermissionAudit,
@@ -3308,6 +3309,25 @@ def _ledger_rows(customer, from_date=None, to_date=None):
             }
         )
 
+    for discount in SupplierBillPaymentDiscount.objects.filter(
+        supplier_bill__supplier=customer, reversed_at__isnull=True
+    ).exclude(supplier_bill__status=SupplierBill.Status.CANCELLED):
+        entries.append(
+            {
+                "date": timezone.localtime(discount.applied_at).date(),
+                "kind": 2,
+                "pk": discount.pk,
+                "description": (
+                    f"Supplier Bill Discount - Bill #{discount.supplier_bill_id}"
+                    f" ({discount.reason})"
+                ),
+                "sale": discount.amount,
+                "credit": None,
+                "is_note": False,
+                "sort_time": discount.applied_at,
+            }
+        )
+
     payments = (
         Payment.objects.filter(bill__customer=customer)
         .exclude(bill__status=Bill.Status.CANCELLED)
@@ -4108,6 +4128,26 @@ def customer_payment_delete(request, pk, payment_pk):
             SupplierBill.objects.filter(pk=payment.supplier_bill_id).update(
                 paid_amount=F("paid_amount") - paid_effect
             )
+            discount = SupplierBillPaymentDiscount.objects.select_for_update().filter(
+                payment=payment, reversed_at__isnull=True
+            ).first()
+            if discount:
+                SupplierBill.objects.filter(pk=payment.supplier_bill_id).update(
+                    payment_discount_amount=F("payment_discount_amount") - discount.amount
+                )
+                Customer.objects.filter(pk=customer.pk).update(
+                    balance=F("balance") + discount.amount
+                )
+                discount.reversed_at = timezone.now()
+                discount.reversed_by = request.user
+                discount.reversal_reason = reason
+                discount.save(
+                    update_fields=[
+                        "reversed_at",
+                        "reversed_by",
+                        "reversal_reason",
+                    ]
+                )
             payment.supplier_bill.refresh_from_db()
             _refresh_supplier_bill_status(payment.supplier_bill)
 
@@ -7452,9 +7492,10 @@ def _reverse_supplier_bill(bill):
     against. The operator has to undo the payments first (there's no
     payment-reversal flow yet, same as the sales side has none either).
     """
-    if bill.paid_amount > ZERO:
+    if bill.paid_amount > ZERO or bill.payment_discount_amount > ZERO:
+        settled = bill.paid_amount + bill.payment_discount_amount
         raise SupplierBillError(
-            f"{bill.paid_amount:.2f} has already been paid against this bill — "
+            f"{settled:.2f} has already been paid or discounted against this bill — "
             "it can't be edited or deleted until that's sorted out first."
         )
     for item in bill.items.all():
@@ -7575,14 +7616,14 @@ def _supplier_bill_payload(request):
 
 def _refresh_supplier_bill_status(bill):
     """Set `bill.status` from what has now been paid — the money-out mirror
-    of _refresh_bill_status. No settled_amount on this side, so paid_amount
-    against total_amount is the whole comparison.
+    of _refresh_bill_status. Cash/cheque payments and recorded discounts both
+    settle the bill; the discount stays distinct from the actual money paid.
     """
     if bill.status == SupplierBill.Status.CANCELLED:
         return
-    if bill.paid_amount >= bill.total_amount:
+    if bill.paid_amount + bill.payment_discount_amount >= bill.total_amount:
         new_status = SupplierBill.Status.PAID
-    elif bill.paid_amount > ZERO:
+    elif bill.paid_amount + bill.payment_discount_amount > ZERO:
         new_status = SupplierBill.Status.PARTIAL
     else:
         new_status = SupplierBill.Status.UNPAID
@@ -7608,6 +7649,7 @@ def _record_supplier_payments(bill, supplier, parts, when=None):
     net back out.
     """
     now = timezone.now()
+    payments = []
     if when is None:
         when = bill.bill_date if bill is not None else timezone.localdate()
 
@@ -7626,6 +7668,7 @@ def _record_supplier_payments(bill, supplier, parts, when=None):
             account=parts["cash_account"],
             paid_at=now,
         )
+        payments.append(payment)
         if parts["cash_account"]:
             CashTransfer.objects.create(
                 payment=payment,
@@ -7651,6 +7694,7 @@ def _record_supplier_payments(bill, supplier, parts, when=None):
             amount=cheque["amount"],
             paid_at=now,
         )
+        payments.append(payment)
         Cheque.objects.create(
             payment=payment,
             supplier_bill=bill,
@@ -7663,9 +7707,13 @@ def _record_supplier_payments(bill, supplier, parts, when=None):
             received_date=cheque["received_date"],
             maturity_date=cheque["maturity_date"],
         )
+    return payments
 
 
-def _allocate_supplier_bill_payment(bill, cash, cash_account, cheques, when=None):
+def _allocate_supplier_bill_payment(
+    bill, cash, cash_account, cheques, when=None, discount_amount=ZERO,
+    discount_percent=ZERO, discount_reason="", actor=None,
+):
     """Apply one lump payment to a single supplier bill, spilling any excess
     into a detached credit against the supplier.
 
@@ -7711,10 +7759,24 @@ def _allocate_supplier_bill_payment(bill, cash, cash_account, cheques, when=None
     bill_total = bill_cash + sum((c["amount"] for c in bill_cheques), ZERO)
     if bill_total > ZERO:
         parts = {"cash": bill_cash, "cash_account": cash_account, "cheques": bill_cheques}
-        _record_supplier_payments(bill, bill.supplier, parts, when=when)
+        bill_payments = _record_supplier_payments(
+            bill, bill.supplier, parts, when=when
+        )
         SupplierBill.objects.filter(pk=bill.pk).update(
             paid_amount=F("paid_amount") + bill_total
         )
+        if discount_amount > ZERO:
+            SupplierBill.objects.filter(pk=bill.pk).update(
+                payment_discount_amount=F("payment_discount_amount") + discount_amount
+            )
+            SupplierBillPaymentDiscount.objects.create(
+                supplier_bill=bill,
+                payment=bill_payments[0],
+                amount=discount_amount,
+                percent=discount_percent,
+                reason=discount_reason,
+                applied_by=actor,
+            )
 
     # --- spillover into a detached payment against the supplier ---
     if cash_left > ZERO or spillover_cheques:
@@ -7732,13 +7794,17 @@ def _allocate_supplier_bill_payment(bill, cash, cash_account, cheques, when=None
     # a customer settlement, since a positive balance here is what we owe
     # them, not what they owe us.
     Customer.objects.filter(pk=bill.supplier_id).update(
-        balance=F("balance") - total_paid
+        balance=F("balance") - total_paid - discount_amount
     )
 
     bill.refresh_from_db()
     _refresh_supplier_bill_status(bill)
 
-    return {"bill_paid": bill_total, "total_paid": total_paid}
+    return {
+        "bill_paid": bill_total,
+        "total_paid": total_paid,
+        "discount": discount_amount,
+    }
 
 
 @require_POST
@@ -7912,7 +7978,11 @@ def supplier_bill_pay(request, pk):
         messages.info(request, f"Supplier bill #{bill.pk} is already fully paid.")
         return redirect("core:supplier_bill_detail", pk=pk)
 
-    form = SupplierBillPaymentForm(request.POST or None, customer=bill.supplier)
+    form = SupplierBillPaymentForm(
+        request.POST or None,
+        customer=bill.supplier,
+        remaining_balance=bill.remaining_balance,
+    )
 
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
@@ -7920,13 +7990,30 @@ def supplier_bill_pay(request, pk):
         account = data.get("cash_account") or ""
         cheques = form.parsed_cheques
         total_paid = data["_total_paid"]
+        discount_amount = data["_discount_amount"]
         remaining_before = bill.remaining_balance
 
         with transaction.atomic():
-            _allocate_supplier_bill_payment(bill, cash, account, cheques)
+            _allocate_supplier_bill_payment(
+                bill,
+                cash,
+                account,
+                cheques,
+                discount_amount=discount_amount,
+                discount_percent=data["_discount_percent"],
+                discount_reason=data["discount_reason"],
+                actor=request.user,
+            )
 
         excess = total_paid - remaining_before
-        if excess > ZERO:
+        if discount_amount > ZERO:
+            messages.success(
+                request,
+                f"Recorded {total_paid:,.2f} paid and {discount_amount:,.2f} "
+                f"discount against Supplier Bill #{bill.pk}. "
+                f"Remaining: {bill.remaining_balance:,.2f}.",
+            )
+        elif excess > ZERO:
             messages.success(
                 request,
                 f"Paid off Supplier Bill #{bill.pk} ({remaining_before:,.2f}). "
@@ -7965,6 +8052,9 @@ def supplier_bill_detail(request, pk):
     payments = Payment.objects.filter(supplier_bill=bill).prefetch_related(
         "cheques", "transfers", "drawer_entries"
     )
+    payment_discounts = bill.payment_discounts.select_related(
+        "payment", "applied_by", "reversed_by"
+    )
     return render(
         request,
         "core/supplier_bill_detail.html",
@@ -7972,6 +8062,7 @@ def supplier_bill_detail(request, pk):
             "bill": bill,
             "items": bill.items.select_related("product"),
             "payments": payments,
+            "payment_discounts": payment_discounts,
         },
     )
 
