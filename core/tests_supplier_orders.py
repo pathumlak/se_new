@@ -142,6 +142,12 @@ class SupplierOrderTests(TestCase):
             order_date=timezone.localdate(),
             created_by=self.user,
         )
+        response = self.client.get(reverse("core:supplier_order_list"))
+        self.assertContains(response, "Actions")
+        self.assertContains(response, "View")
+        self.assertContains(response, "Edit")
+        self.assertContains(response, "Delete")
+
         response = self.client.get(
             reverse("core:supplier_order_detail", args=[order.pk])
         )
