@@ -10,13 +10,13 @@ Single-file summary of the whole Django project. Purpose: give an assistant enou
 - **Python**: standard `manage.py` entry point.
 - **DB**: SQLite (`db.sqlite3` at repo root). Configured in [senovka_erp/settings.py:72](senovka_erp/settings.py:72).
 - **Forms/UI**: `django-crispy-forms` with `crispy-tailwind` (Tailwind CSS classes).
-- **PDF**: `weasyprint` (used for sales, ledger, outstanding, order, petty-cash, vehicle-trip PDFs). Needs GTK/Pango natively.
+- **PDF**: `weasyprint` (used for sales, ledger, outstanding, order, petty-cash, vehicle-trip, supplier-order PDFs). Needs GTK/Pango natively.
 - **Excel**: `openpyxl` (product list, cheque list, cash drawer, order, delivery-note, petty-cash, stock ledger, customer list, bill list exports).
 - **Auth**: Django's built-in `LoginView` / `LogoutView` only. **No registration flow**. Accounts are seeded via `manage.py seed_users` or created by a super-admin in the app.
 - **Timezone**: `Asia/Colombo`. `USE_TZ = True`.
 - **Static**: `STATIC_URL=static/`, `STATICFILES_DIRS=[BASE_DIR/static]`, `STATIC_ROOT=staticfiles`.
 - **Pagination**: `PAGINATE_BY=25` (lists), `PAGINATE_BY_REPORTS=50` (ledgers/reports). Rows-per-page constants.
-- **Stock**: `LOW_STOCK_THRESHOLD=10` triggers "low" badges (qty > 0 and <= 10). Zero / negative are separate states.
+- **Stock**: `LOW_STOCK_THRESHOLD=5000` triggers low-stock indicators (qty > 0 and <= 5000); zero / negative are separate states. Low-stock notifications link to a new supplier order with that product preselected.
 
 Prod deployment (see [deploy.md](deploy.md)):
 - Server: Ubuntu/Debian VM at `senovkaplastics.cloud` (72.61.174.119).
@@ -121,6 +121,10 @@ Custom user: `AUTH_USER_MODEL = "core.User"`.
 - **MaterialPurchase**: `supplier`, `purchase_date`, `invoice_no`, `total_amount`, `status` (pending / partially_weighed / fully_weighed), `notes`. `refresh_status()` recomputes status + total from items.
 - **MaterialPurchaseItem**: `ordered_qty`, `unit_price`, `line_total`, `weighed_qty` (cached), `is_weighed`. `recalculate_weighed()` re-sums from weigh entries.
 - **MaterialWeighEntry**: one trip to the scale — `weigh_date`, `weighed_qty`, `checked_by` (free text), `submitted_by` (User).
+
+### Supplier orders (finished goods — separate from bills and stock)
+- **SupplierOrder**: supplier (`Customer` with `is_supplier=True`), order date, subtotal, discount, total, notes, and pending/received status. Creating or receiving an order never changes supplier balances, bills, payments, or product stock.
+- **SupplierOrderItem**: product, ordered quantity and unit, unit rate, and line total. One order-wide discount percentage is applied to the subtotal; the order can be downloaded/printed as a computer-generated PDF.
 
 ### Vehicles
 - **Vehicle**: `name`, `registration_no`, `is_active`.
@@ -282,6 +286,7 @@ Grouped by area:
 - **Cash drawer**: `CashDrawerOutForm`, `CashDrawerInForm`, `CashDrawerEditForm`.
 - **Petty cash**: `PettyCashExpenseForm`, `PettyCashReimbursementForm`.
 - **Material purchases**: `MaterialPurchaseHeaderForm`, `MaterialWeighEntryForm`.
+- **Supplier orders**: `SupplierOrderHeaderForm`.
 - **Vehicle trips**: `VehicleTripForm`.
 - **Orders**: `OrderHeaderForm`.
 - **Production / stock**: `ProductionEntryForm`, `StockAdjustmentForm`.

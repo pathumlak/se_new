@@ -408,6 +408,30 @@ urlpatterns = [
         name="material_purchase_weigh_delete",
     ),
 
+    # ---- Finished-product purchase orders. Independent of supplier bills,
+    # balances and stock movements.
+    path("supplier-orders/", views.supplier_order_list, name="supplier_order_list"),
+    path(
+        "supplier-orders/create/",
+        views.supplier_order_create,
+        name="supplier_order_create",
+    ),
+    path(
+        "supplier-orders/<int:pk>/",
+        views.supplier_order_detail,
+        name="supplier_order_detail",
+    ),
+    path(
+        "supplier-orders/<int:pk>/status/<str:status>/",
+        views.supplier_order_set_status,
+        name="supplier_order_set_status",
+    ),
+    path(
+        "supplier-orders/<int:pk>/pdf/",
+        views.supplier_order_pdf,
+        name="supplier_order_pdf",
+    ),
+
     # ---- Vehicle tracker. Vehicle & Rider CRUD are super-admin; trip
     # CRUD is open to any signed-in user.
     path("vehicles/", views.vehicle_list, name="vehicle_list"),

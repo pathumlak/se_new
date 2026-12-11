@@ -40,6 +40,7 @@ PERMISSION_REGISTRY = [
     ("Supplier Bills", "supplier_bills.view", "View supplier bills", "View", False),
     ("Supplier Bills", "supplier_bills.manage", "Manage supplier bills", "Manage", True),
     ("Raw Material Purchasing", "purchasing.manage", "Manage raw material purchasing", "Manage", True),
+    ("Supplier Orders", "supplier_orders.manage", "Manage supplier orders", "Manage", True),
     ("Production", "production.view", "View production", "View", False),
     ("Production", "production.manage", "Manage production", "Manage", True),
     ("Petty Cash and Expenses", "petty_cash.view", "View petty cash", "View", False),
@@ -310,6 +311,9 @@ TASK_SPECS = [
         "view": "material_list", "create": "material_create", "edit": "material_edit", "delete": "material_delete"}),
     ("purchases", "Raw Material Purchasing", "purchasing.manage", "materialpurchase", {
         "view": "material_purchase_list material_purchase_detail", "create": "material_purchase_create", "edit": "material_purchase_edit", "delete": "material_purchase_delete", "weigh": "material_purchase_weigh_add material_purchase_weigh_edit material_purchase_weigh_delete"}),
+    ("supplier_orders", "Supplier Orders", "supplier_orders.manage", "supplierorder", {
+        "view": "supplier_order_list supplier_order_detail", "create": "supplier_order_create",
+        "edit": "supplier_order_set_status"}),
 ]
 # Broad manage grants remain compatible, but legacy row grants cannot activate them.
 for code in list(PERMISSION_ALIASES):
@@ -341,6 +345,7 @@ EXPORT_SCOPES = {
     "supplier_bill_list_excel": "supplier_bills.view", "petty_cash_excel": "petty_cash.view", "petty_cash_pdf": "petty_cash.view",
     "vehicle_trip_pdf": "trips.view", "order_pdf": "orders.view", "order_excel": "orders.view", "order_delivery_note": "orders.view",
     "sales_report_pdf": "reports.view", "outstanding_report_pdf": "reports.view",
+    "supplier_order_pdf": "supplier_orders.view",
 }
 for route in EXPORT_SCOPES:
     URL_PERMISSION_MAP[route] = "reports.export"
@@ -368,7 +373,8 @@ def with_required_views(codes):
     result = set(codes)
     extra = {"pricing": "products.view", "balances": "customers.view", "payments": "balances.view",
              "billing": "customers.view", "stock": "products.view", "returns": "customers.view",
-             "supplier_bills": "customers.view", "purchases": "materials.view"}
+             "supplier_bills": "customers.view", "purchases": "materials.view",
+             "supplier_orders": "customers.view"}
     while True:
         before = set(result)
         if "products.create" in result:

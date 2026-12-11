@@ -1,4 +1,7 @@
+from urllib.parse import parse_qs, urlsplit
+
 from django.conf import settings
+from django.urls import resolve, reverse
 
 from .notifications import build_notifications
 
@@ -61,9 +64,21 @@ def notifications(request):
         warning_days=CHEQUE_WARNING_DAYS,
         order_followup_days=ORDER_FOLLOWUP_DAYS,
     )
-    from django.urls import resolve
     from .permissions import can_access
-    visible = [item for item in visible if can_access(user, resolve(item["url"]).url_name)]
+    accessible = []
+    for item in visible:
+        parsed_url = urlsplit(item["url"])
+        route = resolve(parsed_url.path).url_name
+        if can_access(user, route):
+            accessible.append(item)
+            continue
+        if item["kind"] == "low_stock":
+            product_ids = parse_qs(parsed_url.query).get("product_id", [])
+            if product_ids:
+                item["url"] = reverse("core:product_prices", args=[product_ids[0]])
+                if can_access(user, "product_prices"):
+                    accessible.append(item)
+    visible = accessible
     from .notifications import read_signature
     reads = user.notification_reads or {}
     for item in visible:

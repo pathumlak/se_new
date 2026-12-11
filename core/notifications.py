@@ -122,7 +122,7 @@ def _low_stock_notifications(low_threshold):
                 "icon": "package",
                 "title": f"Low stock · {label}",
                 "body": f"Only {product.qty} left — reorder soon",
-                "url": reverse("core:product_prices", args=[product.pk]),
+                "url": f"{reverse('core:supplier_order_create')}?product_id={product.pk}",
                 "timestamp": _isoformat(_now()),
             }
         )

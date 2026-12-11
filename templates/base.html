@@ -566,6 +566,13 @@
         Material Purchasing
       </a>{% endpermitted %}
 
+      {% permitted 'supplier_order_list' 'GET' %}<a href="{% url 'core:supplier_order_list' %}" class="nav-link {% if active == 'supplier_order_list' %}active{% endif %}">
+        <svg class="nav-icon h-[18px] w-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12m-12 5.25h12m-12 5.25h12M3.75 6.75h.008v.008H3.75V6.75zm0 5.25h.008v.008H3.75V12zm0 5.25h.008v.008H3.75v-.008z"/>
+        </svg>
+        Supplier Orders
+      </a>{% endpermitted %}
+
       {% if user.is_authenticated %}
       {% permitted 'material_list' 'GET' %}<a href="{% url 'core:material_list' %}" class="nav-link {% if active == 'material_list' %}active{% endif %}">
         <svg class="nav-icon h-[18px] w-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">

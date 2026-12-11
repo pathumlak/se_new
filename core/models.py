@@ -1543,6 +1543,70 @@ class MaterialPurchaseItem(models.Model):
         return total
 
 
+class SupplierOrder(models.Model):
+    """A computer-generated order to a supplier, separate from accounts and stock."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RECEIVED = "received", "Received"
+
+    supplier = models.ForeignKey(
+        Customer,
+        on_delete=models.PROTECT,
+        related_name="supplier_orders",
+    )
+    order_date = models.DateField()
+    received_at = models.DateField(null=True, blank=True)
+    subtotal_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="supplier_orders",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-order_date", "-id"]
+
+    def __str__(self):
+        return f"Purchase Order #{self.pk} · {self.supplier}"
+
+
+class SupplierOrderItem(models.Model):
+    order = models.ForeignKey(
+        SupplierOrder,
+        on_delete=models.CASCADE,
+        related_name="items",
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.PROTECT,
+        related_name="supplier_order_items",
+    )
+    qty = models.DecimalField(max_digits=12, decimal_places=3)
+    unit = models.CharField(max_length=30, default="Nos")
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2)
+    line_total = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order", "product"], name="unique_supplier_order_product"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.product} × {self.qty} = {self.line_total}"
+
+
 class MaterialWeighEntry(models.Model):
     """One trip to the scale.
 

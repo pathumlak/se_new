@@ -27,6 +27,7 @@ from .models import (
     ProductionEntry,
     Rider,
     StockAdjustment,
+    SupplierOrder,
     User,
     Vehicle,
     VehicleTrip,
@@ -1818,6 +1819,55 @@ class MaterialForm(forms.ModelForm):
         for messages in self.errors.values():
             return messages[0] if messages else "Could not save."
         return "Could not save."
+
+
+class SupplierOrderHeaderForm(forms.ModelForm):
+    supplier = forms.ModelChoiceField(
+        queryset=Customer.objects.none(),
+        empty_label="Select a supplier",
+        widget=forms.Select(attrs={"class": SELECT_CLASSES}),
+    )
+
+    class Meta:
+        model = SupplierOrder
+        fields = ["supplier", "order_date", "discount_percent", "notes"]
+        widgets = {
+            "supplier": forms.Select(attrs={"class": SELECT_CLASSES}),
+            "order_date": forms.DateInput(
+                format="%Y-%m-%d",
+                attrs={"class": INPUT_CLASSES, "type": "date"},
+            ),
+            "discount_percent": forms.NumberInput(
+                attrs={
+                    "class": INPUT_CLASSES,
+                    "step": "0.01",
+                    "min": "0",
+                    "max": "100",
+                    "placeholder": "0",
+                }
+            ),
+            "notes": forms.Textarea(attrs={"class": INPUT_CLASSES, "rows": 2}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["supplier"].queryset = Customer.objects.filter(
+            is_supplier=True, is_active=True
+        )
+        if not self.initial.get("order_date") and not self.instance.pk:
+            self.initial["order_date"] = timezone.localdate()
+
+    def clean_order_date(self):
+        order_date = self.cleaned_data["order_date"]
+        if order_date > timezone.localdate():
+            raise forms.ValidationError("Order date can't be in the future.")
+        return order_date
+
+    def clean_discount_percent(self):
+        discount_percent = self.cleaned_data["discount_percent"]
+        if discount_percent < 0 or discount_percent > 100:
+            raise forms.ValidationError("Discount must be between 0 and 100%.")
+        return discount_percent
 
 
 class MaterialPurchaseHeaderForm(forms.ModelForm):

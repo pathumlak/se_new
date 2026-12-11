@@ -77,6 +77,7 @@ from .forms import (
     RiderForm,
     SetUserPasswordForm,
     StockAdjustmentForm,
+    SupplierOrderHeaderForm,
     SupplierBillPaymentForm,
     SupplierQuickForm,
     UserCreateForm,
@@ -125,6 +126,8 @@ from .models import (
     ReferenceCounter,
     Rider,
     StockAdjustment,
+    SupplierOrder,
+    SupplierOrderItem,
     SupplierBill,
     SupplierBillEditAudit,
     SupplierBillItem,
@@ -9863,6 +9866,246 @@ def material_purchase_detail(request, pk):
             "weigh_form": MaterialWeighEntryForm(),
         },
     )
+
+
+def _parse_supplier_order_items(raw_json):
+    try:
+        rows = json.loads(raw_json or "[]")
+    except (ValueError, TypeError):
+        raise BillError("Item list is malformed.")
+    if not isinstance(rows, list) or not rows:
+        raise BillError("Add at least one product.")
+
+    product_ids = []
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict) or isinstance(row.get("product_id"), bool):
+            raise BillError(f"Item {index}: malformed row.")
+        try:
+            product_id = int(row.get("product_id"))
+        except (TypeError, ValueError):
+            raise BillError(f"Item {index}: choose a valid product.")
+        product_ids.append(product_id)
+
+    products = {
+        product.pk: product
+        for product in Product.objects.filter(pk__in=product_ids, is_active=True)
+    }
+    seen = set()
+    items = []
+    for index, row in enumerate(rows, start=1):
+        product = products.get(product_ids[index - 1])
+        if product is None:
+            raise BillError(f"Item {index}: product no longer available.")
+        if product.pk in seen:
+            raise BillError(f"{product} is on this order twice.")
+        seen.add(product.pk)
+
+        qty = _decimal(row.get("qty"), f"Item {index} qty", 3)
+        if qty <= ZERO:
+            raise BillError(f"Item {index}: quantity must be above 0.")
+        unit = str(row.get("unit") or "").strip()
+        if not unit or len(unit) > 30:
+            raise BillError(f"Item {index}: enter a valid unit.")
+        unit_price = _decimal(row.get("unit_price"), f"Item {index} price", 2)
+        line_total = (qty * unit_price).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        items.append(
+            {
+                "product": product,
+                "qty": qty,
+                "unit": unit,
+                "unit_price": unit_price,
+                "line_total": line_total,
+            }
+        )
+    return items
+
+
+def _supplier_order_form_context(form, initial_items=None):
+    products = list(Product.objects.filter(is_active=True).order_by("name", "size"))
+    return {
+        "form": form,
+        "products_json": [
+            {
+                "id": product.pk,
+                "name": product.name,
+                "size": product.size,
+                "qty": f"{product.qty:.3f}",
+            }
+            for product in products
+        ],
+        "initial_items_json": initial_items or [],
+    }
+
+
+@login_required
+def supplier_order_list(request):
+    status = request.GET.get("status", "").strip()
+    valid_statuses = {value for value, _ in SupplierOrder.Status.choices}
+    if status not in valid_statuses:
+        status = ""
+
+    orders = (
+        SupplierOrder.objects.select_related("supplier", "created_by")
+        .annotate(item_count=Count("items", distinct=True))
+        .order_by("-order_date", "-id")
+    )
+    if status:
+        orders = orders.filter(status=status)
+    page_obj = _paginate(request, orders)
+    return render(
+        request,
+        "core/supplier_order_list.html",
+        {
+            "page_obj": page_obj,
+            "orders": page_obj.object_list,
+            "status": status,
+            "statuses": SupplierOrder.Status.choices,
+        },
+    )
+
+
+@login_required
+def supplier_order_create(request):
+    form = SupplierOrderHeaderForm(request.POST or None)
+    initial_items = []
+
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                if not form.is_valid():
+                    raise BillError(
+                        next(iter(form.errors.values()))[0]
+                        if form.errors
+                        else "Check the order details."
+                    )
+                items = _parse_supplier_order_items(
+                    request.POST.get("items_json")
+                )
+                order = form.save(commit=False)
+                order.created_by = request.user
+                order.subtotal_amount = sum(
+                    (item["line_total"] for item in items), Decimal("0.00")
+                )
+                order.discount_amount = (
+                    order.subtotal_amount * order.discount_percent / Decimal("100")
+                ).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                order.total_amount = order.subtotal_amount - order.discount_amount
+                order.save()
+                SupplierOrderItem.objects.bulk_create(
+                    [
+                        SupplierOrderItem(
+                            order=order,
+                            product=item["product"],
+                            qty=item["qty"],
+                            unit=item["unit"],
+                            unit_price=item["unit_price"],
+                            line_total=item["line_total"],
+                        )
+                        for item in items
+                    ]
+                )
+        except BillError as exc:
+            messages.error(request, f"Order not saved: {exc}")
+            try:
+                submitted_items = json.loads(request.POST.get("items_json") or "[]")
+                if isinstance(submitted_items, list):
+                    initial_items = [
+                        row for row in submitted_items if isinstance(row, dict)
+                    ]
+            except (TypeError, ValueError):
+                pass
+        else:
+            messages.success(request, f"Purchase order #{order.pk} created.")
+            return redirect("core:supplier_order_detail", pk=order.pk)
+    else:
+        raw_product_id = request.GET.get("product_id", "").strip()
+        raw_supplier_id = request.GET.get("supplier_id", "").strip()
+        try:
+            supplier_id = int(raw_supplier_id)
+        except ValueError:
+            supplier_id = None
+        if supplier_id and Customer.objects.filter(
+            pk=supplier_id, is_supplier=True, is_active=True
+        ).exists():
+            form.initial["supplier"] = supplier_id
+        try:
+            product_id = int(raw_product_id)
+        except ValueError:
+            product_id = None
+        if product_id:
+            product = Product.objects.filter(pk=product_id, is_active=True).first()
+            if product:
+                initial_items = [
+                    {
+                        "product_id": product.pk,
+                        "qty": "1",
+                        "unit": "Nos",
+                        "unit_price": "0.00",
+                    }
+                ]
+
+    context = _supplier_order_form_context(form, initial_items)
+    context["suppliers_available"] = Customer.objects.filter(
+        is_supplier=True, is_active=True
+    ).exists()
+    return render(request, "core/supplier_order_create.html", context)
+
+
+@login_required
+def supplier_order_detail(request, pk):
+    order = get_object_or_404(
+        SupplierOrder.objects.select_related("supplier", "created_by"), pk=pk
+    )
+    items = order.items.select_related("product")
+    return render(
+        request,
+        "core/supplier_order_detail.html",
+        {"order": order, "items": items},
+    )
+
+
+@require_POST
+@task_permission_required
+def supplier_order_set_status(request, pk, status):
+    order = get_object_or_404(SupplierOrder, pk=pk)
+    if status not in {value for value, _ in SupplierOrder.Status.choices}:
+        messages.error(request, "Unknown purchase order status.")
+        return redirect("core:supplier_order_detail", pk=pk)
+
+    order.status = status
+    order.received_at = (
+        timezone.localdate() if status == SupplierOrder.Status.RECEIVED else None
+    )
+    order.save(update_fields=["status", "received_at"])
+    messages.success(
+        request,
+        f"Purchase order #{order.pk} marked as {order.get_status_display()}.",
+    )
+    return redirect("core:supplier_order_detail", pk=pk)
+
+
+@login_required
+def supplier_order_pdf(request, pk):
+    order = get_object_or_404(
+        SupplierOrder.objects.select_related("supplier"), pk=pk
+    )
+    response = _pdf_response(
+        request,
+        "core/supplier_order_pdf.html",
+        {
+            "order": order,
+            "items": order.items.select_related("product"),
+            "subtotal": order.subtotal_amount,
+            "discount": order.discount_amount,
+            "total": order.total_amount,
+        },
+        f"purchase-order-{order.pk}.pdf",
+    )
+    return response
 
 
 @require_POST

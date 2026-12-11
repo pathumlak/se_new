@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% load erp_access %}
+{% load humanize %}
+
+{% block title %}Supplier Orders · Senovka Plastics{% endblock %}
+{% block header %}Supplier Orders{% endblock %}
+
+{% block content %}
+<div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+  <form method="get" class="flex items-end gap-2 text-sm">
+    <div>
+      <label for="status" class="mb-1 block text-xs font-medium text-slate-500">Status</label>
+      <select id="status" name="status" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5">
+        <option value="">All statuses</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}" {% if value == status %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50">Apply</button>
+  </form>
+
+  {% permitted 'supplier_order_create' 'GET' %}<a href="{% url 'core:supplier_order_create' %}"
+     class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800">
+    <span aria-hidden="true">+</span> Create Purchase Order
+  </a>{% endpermitted %}
+</div>
+
+{% include 'partials/pagination.html' with page_obj=page_obj %}
+
+<div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+  <div class="overflow-x-auto">
+    <table class="min-w-full divide-y divide-slate-200 text-sm">
+      <thead class="bg-slate-50">
+        <tr>
+          <th class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Purchase Order</th>
+          <th class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Date</th>
+          <th class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Supplier</th>
+          <th class="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Items</th>
+          <th class="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Total</th>
+          <th class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Status</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for order in orders %}
+          <tr class="hover:bg-slate-50">
+            <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-900">
+              {% permitted 'supplier_order_detail' 'GET' %}<a class="hover:underline" href="{% url 'core:supplier_order_detail' order.pk %}">PO-{{ order.pk|stringformat:"06d" }}</a>{% endpermitted %}
+            </td>
+            <td class="whitespace-nowrap px-4 py-3 text-slate-600">{{ order.order_date|date:"j M Y" }}</td>
+            <td class="whitespace-nowrap px-4 py-3 text-slate-900">{{ order.supplier.name }}</td>
+            <td class="whitespace-nowrap px-4 py-3 text-right text-slate-600">{{ order.item_count }}</td>
+            <td class="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-900">{{ order.total_amount|floatformat:2|intcomma }}</td>
+            <td class="whitespace-nowrap px-4 py-3">
+              {% if order.status == 'received' %}
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Received</span>
+              {% else %}
+                <span class="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">Pending</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="px-4 py-12 text-center text-sm text-slate-500">No supplier orders found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

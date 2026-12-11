@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Create Purchase Order · Senovka Plastics{% endblock %}
+{% block header %}Create Purchase Order{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+  <a href="{% url 'core:supplier_order_list' %}" class="text-sm font-medium text-slate-500 hover:text-slate-900">← Supplier Orders</a>
+</div>
+
+<form method="post" novalidate>
+  {% csrf_token %}
+  <input type="hidden" name="items_json" id="items-json" value="[]">
+
+  <div class="grid gap-5 lg:grid-cols-3">
+    <div class="space-y-5 lg:col-span-2">
+      <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        {% if form.non_field_errors %}
+          <div class="mb-4 rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{{ form.non_field_errors|join:" " }}</div>
+        {% endif %}
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label for="{{ form.supplier.id_for_label }}" class="mb-1 block text-xs font-medium text-slate-600">Supplier <span class="text-rose-500">*</span></label>
+            {{ form.supplier }}
+            {% for error in form.supplier.errors %}<p class="mt-1 text-xs text-rose-600">{{ error }}</p>{% endfor %}
+          </div>
+          <div>
+            <label for="{{ form.order_date.id_for_label }}" class="mb-1 block text-xs font-medium text-slate-600">Order date <span class="text-rose-500">*</span></label>
+            {{ form.order_date }}
+            {% for error in form.order_date.errors %}<p class="mt-1 text-xs text-rose-600">{{ error }}</p>{% endfor %}
+          </div>
+          <div>
+            <label for="{{ form.discount_percent.id_for_label }}" class="mb-1 block text-xs font-medium text-slate-600">Order discount %</label>
+            {{ form.discount_percent }}
+            {% for error in form.discount_percent.errors %}<p class="mt-1 text-xs text-rose-600">{{ error }}</p>{% endfor %}
+          </div>
+          <div class="sm:col-span-2">
+            <label for="{{ form.notes.id_for_label }}" class="mb-1 block text-xs font-medium text-slate-600">Notes</label>
+            {{ form.notes }}
+          </div>
+        </div>
+        {% if not suppliers_available %}
+          <p class="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Add an active supplier before creating a purchase order.</p>
+        {% endif %}
+      </section>
+
+      <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-sm font-semibold text-slate-900">Select products</h2>
+          <input type="search" id="product-search" placeholder="Search products…"
+                 class="w-56 rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+        </div>
+        <div id="product-grid" class="grid gap-3 sm:grid-cols-2"></div>
+        <p id="product-empty" class="hidden py-8 text-center text-sm text-slate-500">No products match your search.</p>
+      </section>
+    </div>
+
+    <aside class="lg:col-span-1">
+      <section class="sticky top-20 rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div class="border-b border-slate-200 px-4 py-3">
+          <h2 class="text-sm font-semibold text-slate-900">Order items <span id="items-count" class="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">0</span></h2>
+        </div>
+        <div id="items-list" class="max-h-96 divide-y divide-slate-100 overflow-y-auto"></div>
+        <p id="items-empty" class="px-4 py-8 text-center text-sm text-slate-400">Choose products to add them.</p>
+        <div class="border-t border-slate-200 bg-slate-50 px-4 py-3">
+          <div class="mb-1 flex justify-between text-xs text-slate-500">
+            <span>Subtotal</span><span id="subtotal">0.00</span>
+          </div>
+          <div class="mb-2 flex justify-between text-xs text-slate-500">
+            <span>Discount</span><span id="discount-total">0.00</span>
+          </div>
+          <div class="flex items-baseline justify-between">
+            <span class="text-sm font-semibold text-slate-900">Total</span>
+            <span id="grand-total" class="text-xl font-semibold text-slate-900">0.00</span>
+          </div>
+          <button type="submit" id="save-order" disabled class="mt-3 w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
+            Create Purchase Order
+          </button>
+          <p id="save-note" class="mt-1.5 text-center text-xs text-slate-400">Add at least one product.</p>
+        </div>
+      </section>
+    </aside>
+  </div>
+</form>
+
+<template id="order-item-template">
+  <div class="p-3">
+    <div class="flex items-start justify-between gap-2">
+      <p class="js-name min-w-0 text-sm font-medium text-slate-900"></p>
+      <button type="button" class="js-remove rounded-md px-1.5 text-lg leading-none text-slate-400 hover:text-rose-600" aria-label="Remove">&times;</button>
+    </div>
+    <div class="mt-2 grid grid-cols-2 gap-2">
+      <label class="text-[10px] font-medium uppercase tracking-wide text-slate-500">Quantity
+        <input type="number" step="0.001" min="0.001" required class="js-qty mt-1 block w-full rounded-md border border-slate-300 px-2 py-1 text-right text-sm text-slate-900">
+      </label>
+      <label class="text-[10px] font-medium uppercase tracking-wide text-slate-500">Unit
+        <input type="text" maxlength="30" required value="Nos" class="js-unit mt-1 block w-full rounded-md border border-slate-300 px-2 py-1 text-sm text-slate-900">
+      </label>
+      <label class="text-[10px] font-medium uppercase tracking-wide text-slate-500">Unit rate
+        <input type="number" step="0.01" min="0" required class="js-price mt-1 block w-full rounded-md border border-slate-300 px-2 py-1 text-right text-sm text-slate-900">
+      </label>
+    </div>
+    <p class="mt-1 text-right text-xs text-slate-500">Line total: <span class="js-line-total font-semibold text-slate-900">0.00</span></p>
+  </div>
+</template>
+
+{{ products_json|json_script:"products-data" }}
+{{ initial_items_json|json_script:"initial-items-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const products = JSON.parse(document.getElementById('products-data').textContent || '[]');
+    const initial = JSON.parse(document.getElementById('initial-items-data').textContent || '[]');
+    const productMap = new Map(products.map(function (p) { return [p.id, p]; }));
+    const grid = document.getElementById('product-grid');
+    const search = document.getElementById('product-search');
+    const gridEmpty = document.getElementById('product-empty');
+    const itemsList = document.getElementById('items-list');
+    const itemsEmpty = document.getElementById('items-empty');
+    const itemsCount = document.getElementById('items-count');
+    const total = document.getElementById('grand-total');
+    const subtotal = document.getElementById('subtotal');
+    const discountTotal = document.getElementById('discount-total');
+    const discountPercent = document.getElementById('{{ form.discount_percent.id_for_label }}');
+    const hidden = document.getElementById('items-json');
+    const save = document.getElementById('save-order');
+    const saveNote = document.getElementById('save-note');
+    const template = document.getElementById('order-item-template');
+    const rows = new Map();
+    const moneyFormatter = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    function money(value) { return moneyFormatter.format(value); }
+
+    function renderGrid() {
+      const term = search.value.trim().toLowerCase();
+      grid.replaceChildren();
+      let shown = 0;
+      products.forEach(function (product) {
+        const label = (product.name + ' ' + product.size).trim();
+        if (term && label.toLowerCase().indexOf(term) === -1) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'rounded-lg border border-slate-200 p-3 text-left hover:border-slate-400 hover:bg-slate-50';
+        const name = document.createElement('span');
+        name.className = 'block text-sm font-semibold text-slate-900';
+        name.textContent = label;
+        const stock = document.createElement('span');
+        stock.className = 'mt-1 block text-xs text-slate-500';
+        stock.textContent = 'Current stock: ' + product.qty;
+        button.append(name, stock);
+        button.addEventListener('click', function () { addProduct(product.id); });
+        grid.appendChild(button);
+        shown++;
+      });
+      gridEmpty.classList.toggle('hidden', shown > 0);
+    }
+
+    function addProduct(id, values) {
+      if (rows.has(id)) {
+        rows.get(id).querySelector('.js-qty').focus();
+        return;
+      }
+      const product = productMap.get(id);
+      if (!product) return;
+      const node = template.content.firstElementChild.cloneNode(true);
+      node.dataset.id = id;
+      node.querySelector('.js-name').textContent = (product.name + ' ' + product.size).trim();
+      const qty = node.querySelector('.js-qty');
+      const unit = node.querySelector('.js-unit');
+      const price = node.querySelector('.js-price');
+      qty.value = values && values.qty !== undefined ? values.qty : '1';
+      unit.value = values && values.unit ? values.unit : 'Nos';
+      price.value = values && values.unit_price !== undefined ? values.unit_price : '0.00';
+      function update() {
+        const q = Number(qty.value);
+        const p = Number(price.value);
+        const gross = Number.isFinite(q) && Number.isFinite(p)
+          ? Math.round(q * p * 100) / 100
+          : 0;
+        node.querySelector('.js-line-total').textContent = money(gross);
+        pushItems();
+      }
+      [qty, unit, price].forEach(function (field) {
+        field.addEventListener('input', update);
+        field.addEventListener('change', update);
+      });
+      node.querySelector('.js-remove').addEventListener('click', function () { rows.delete(id); node.remove(); pushItems(); });
+      rows.set(id, node);
+      itemsList.appendChild(node);
+      update();
+    }
+
+    function pushItems() {
+      let grossSum = 0;
+      let invalid = false;
+      const payload = [];
+      rows.forEach(function (node, id) {
+        const qty = Number(node.querySelector('.js-qty').value);
+        const unit = node.querySelector('.js-unit').value.trim();
+        const price = Number(node.querySelector('.js-price').value);
+        if (!(qty > 0) || !(price >= 0) || !unit || unit.length > 30 ||
+            !Number.isFinite(qty) || !Number.isFinite(price)) invalid = true;
+        else grossSum += Math.round(qty * price * 100) / 100;
+        payload.push({
+          product_id: id,
+          qty: node.querySelector('.js-qty').value,
+          unit: unit,
+          unit_price: node.querySelector('.js-price').value
+        });
+      });
+      hidden.value = JSON.stringify(payload);
+      const roundedGross = Math.round(grossSum * 100) / 100;
+      const percent = Number(discountPercent.value);
+      if (!(percent >= 0 && percent <= 100) || !Number.isFinite(percent)) invalid = true;
+      const roundedDiscount = Math.round(roundedGross * (Number.isFinite(percent) ? percent : 0)) / 100;
+      subtotal.textContent = money(roundedGross);
+      discountTotal.textContent = money(roundedDiscount);
+      total.textContent = money(roundedGross - roundedDiscount);
+      itemsCount.textContent = rows.size;
+      itemsEmpty.classList.toggle('hidden', rows.size > 0);
+      save.disabled = rows.size === 0 || invalid;
+      saveNote.textContent = rows.size === 0 ? 'Add at least one product.' : (invalid ? 'Enter valid quantities, units, prices, and a discount from 0 to 100%.' : ' ');
+    }
+
+    search.addEventListener('input', renderGrid);
+    discountPercent.addEventListener('input', pushItems);
+    discountPercent.addEventListener('change', pushItems);
+    renderGrid();
+    initial.forEach(function (item) {
+      const id = Number(item.product_id);
+      if (productMap.has(id)) addProduct(id, item);
+    });
+    pushItems();
+  })();
+</script>
+{% endblock %}
