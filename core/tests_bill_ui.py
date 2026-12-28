@@ -180,15 +180,21 @@ class BillFormBackendTests(TestCase):
     def test_nonsense_bill_date_is_refused(self):
         self.assertEqual(self.save(self.payload(bill_date="2026-02-31")).status_code, 400)
 
-    def test_edit_keeps_the_original_bill_date(self):
+    def test_super_admin_edit_can_change_the_original_bill_date(self):
         pk = self.save(self.payload(bill_date="2026-03-04")).json()["bill_id"]
+        session = self.client.session
+        session[f"bill_edit_gate:{pk}"] = {
+            "edit_date": timezone.localdate().isoformat(),
+            "reason": "Correcting bill date",
+        }
+        session.save()
         r = self.client.post(
             reverse("core:bill_edit", args=[pk]),
-            data=json.dumps(self.payload(bill_date="2026-05-05")),
+            data=json.dumps(self.payload(bill_date="2000-01-01")),
             content_type="application/json",
         )
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(Bill.objects.get(pk=pk).bill_date, date(2026, 3, 4))
+        self.assertEqual(Bill.objects.get(pk=pk).bill_date, date(2000, 1, 1))
 
     # ---- walk-ins ----
 

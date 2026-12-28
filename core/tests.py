@@ -2790,6 +2790,7 @@ class BillMutationMixin(UserFactoryMixin):
             reverse("core:bill_save"),
             json.dumps({
                 "customer_id": self.nimal.pk,
+                "bill_date": timezone.localdate().isoformat(),
                 "lines": [{"product_id": self.pipe.pk, "qty": "2", "unit_price": "1000.00"}],
                 "payment": {"type": "full_cash", "cash": "7000.00", "account": ""},
             }),
@@ -2961,6 +2962,9 @@ class BillEditTests(BillMutationMixin, TestCase):
         self.assertContains(response, f"Editing")
         self.assertContains(response, 'id="bill-initial"')
         self.assertContains(response, "Save Changes")
+        self.assertContains(response, 'id="bill-date"')
+        self.assertNotRegex(response.content.decode(), r'id="bill-date"[^>]*\sdisabled(?:\s|>)')
+        self.assertContains(response, "you can correct the billing date")
 
     def test_edit_page_prices_against_the_balance_without_this_bill(self):
         """The bill squared the account, but the form has to read as it did
@@ -3074,7 +3078,7 @@ class BillEditTests(BillMutationMixin, TestCase):
         self.assertEqual(bill.subtotal, Decimal("3000.00"))
         self.assertEqual(BillItem.objects.get().qty, Decimal("3.000"))
 
-    def test_editing_keeps_the_original_bill_date(self):
+    def test_editing_without_a_bill_date_keeps_the_original_bill_date(self):
         self.bill.bill_date = date(2026, 1, 5)
         self.bill.save(update_fields=["bill_date"])
         self.post({
@@ -3083,6 +3087,28 @@ class BillEditTests(BillMutationMixin, TestCase):
             "payment": {"type": "full_cash", "cash": "7000.00", "account": ""},
         })
         self.assertEqual(Bill.objects.get().bill_date, date(2026, 1, 5))
+
+    def test_super_admin_can_change_the_original_bill_date(self):
+        self.bill.bill_date = date(2026, 1, 5)
+        self.bill.save(update_fields=["bill_date"])
+        self.post({
+            "customer_id": self.nimal.pk,
+            "bill_date": "2000-01-01",
+            "lines": [{"product_id": self.pipe.pk, "qty": "2", "unit_price": "1000.00"}],
+            "payment": {"type": "full_cash", "cash": "7000.00", "account": ""},
+        })
+        self.assertEqual(Bill.objects.get().bill_date, date(2000, 1, 1))
+
+    def test_super_admin_cannot_set_a_future_bill_date(self):
+        response = self.post({
+            "customer_id": self.nimal.pk,
+            "bill_date": (timezone.localdate() + timedelta(days=1)).isoformat(),
+            "lines": [{"product_id": self.pipe.pk, "qty": "2", "unit_price": "1000.00"}],
+            "payment": {"type": "full_cash", "cash": "7000.00", "account": ""},
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("future", response.json()["error"])
+        self.assertEqual(Bill.objects.get().bill_date, self.bill.bill_date)
 
     def test_swapping_the_product_returns_the_old_stock_and_takes_the_new(self):
         self.post({

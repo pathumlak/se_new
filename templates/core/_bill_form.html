@@ -40,11 +40,15 @@ spanning lines, it isn't stripped and renders onto the page as text.
       <input type="date" id="bill-date"
              max="{{ today|date:'Y-m-d' }}"
              required
-             {% if is_edit %}disabled{% endif %}
+             {% if is_edit and not is_super_admin %}disabled{% endif %}
              class="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 shadow-sm
                     focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900
                     disabled:bg-slate-50 disabled:text-slate-400">
-      {% if is_edit %}
+      {% if is_edit and is_super_admin %}
+        <p class="mt-1.5 text-xs text-slate-400">
+          As super admin, you can correct the billing date.
+        </p>
+      {% elif is_edit %}
         <p class="mt-1.5 text-xs text-slate-400">
           An edit keeps the date it was billed on.
         </p>

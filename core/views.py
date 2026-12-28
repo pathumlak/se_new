@@ -4414,7 +4414,7 @@ def _decimal(raw, label, places):
 
 
 def _read_bill_date(raw):
-    """The date a new bill is billed on, off the payload.
+    """Read a bill date from the payload.
 
     Required — the picker no longer pre-fills today, so a blank here means the
     biller never chose one rather than that today was intended. A future date
@@ -5099,10 +5099,12 @@ def _write_bill(bill, user, payload):
     else:
         credit_applied = ZERO
 
-    # 1. header. An edit keeps the date it was billed on — the goods left the
-    # yard that day whatever gets corrected afterwards.
+    # 1. header. Only a super admin may correct the date on an existing bill;
+    # ordinary editors cannot change it by altering the submitted payload.
     bill.customer = customer
     if bill.pk is None:
+        bill.bill_date = _read_bill_date(payload.get("bill_date"))
+    elif _is_super_admin(user) and "bill_date" in payload:
         bill.bill_date = _read_bill_date(payload.get("bill_date"))
     bill.subtotal = subtotal
     bill.delivery_charge = delivery_charge
@@ -5726,6 +5728,7 @@ def bill_edit(request, pk):
             "save_url": reverse("core:bill_edit", args=[bill.pk]),
             "initial": _bill_initial(bill),
             "is_edit": True,
+            "is_super_admin": _is_super_admin(request.user),
             "edit_date": gate["edit_date"],
             "edit_reason": gate["reason"],
         }
