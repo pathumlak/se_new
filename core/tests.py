@@ -3660,17 +3660,14 @@ class ChequeModuleTests(UserFactoryMixin, TestCase):
         self.assertEqual(self.cheque.bounce_new_date, date(2026, 9, 1))
         self.assertEqual(self.balance(), Decimal("-6000.00"))
 
-    def test_bounce_without_a_date_changes_nothing(self):
+    def test_bounce_without_a_date_marks_returned_and_gives_the_debt_back(self):
         response = self.client.post(
             reverse("core:cheque_bounce", args=[self.cheque.pk]), {}, follow=True
         )
-        msgs = [str(m) for m in response.context["messages"]]
-        self.assertIn(
-            "Enter the date the cheque is expected to be re-presented.", msgs
-        )
         self.cheque.refresh_from_db()
-        self.assertEqual(self.cheque.status, Cheque.Status.PENDING)
-        self.assertEqual(self.balance(), Decimal("0.00"))
+        self.assertEqual(self.cheque.status, Cheque.Status.BOUNCED)
+        self.assertIsNone(self.cheque.bounce_new_date)
+        self.assertEqual(self.balance(), Decimal("-6000.00"))
 
     def test_a_deposited_cheque_can_still_bounce(self):
         """It cleared, then came back. The credit has to come off just the same."""
@@ -3814,14 +3811,13 @@ class ChequeModuleTests(UserFactoryMixin, TestCase):
         # It isn't counted either way, so correcting it moves nothing.
         self.assertEqual(self.balance(), Decimal("-6000.00"))
 
-    def test_bounced_without_a_new_date_is_rejected(self):
+    def test_bounced_without_a_new_date_is_allowed(self):
         response = self.edit(status="bounced", bounce_new_date="")
-        self.assertEqual(response.status_code, 200)
-        self.assertFormError(
-            response.context["form"], "bounce_new_date",
-            "A returned cheque needs a new expected date.",
-        )
-        self.assertEqual(self.balance(), Decimal("0.00"))
+        self.assertRedirects(response, reverse("core:cheque_list"))
+        self.cheque.refresh_from_db()
+        self.assertEqual(self.cheque.status, Cheque.Status.BOUNCED)
+        self.assertIsNone(self.cheque.bounce_new_date)
+        self.assertEqual(self.balance(), Decimal("-6000.00"))
 
     def test_backdated_maturity_is_rejected(self):
         response = self.edit(received_date="2026-07-16", maturity_date="2026-07-01")
@@ -4226,7 +4222,7 @@ class ChequeListTests(UserFactoryMixin, TestCase):
         cls.held = cheque("HELD", cls.kamal, 1, Cheque.Status.HELD)
 
     def setUp(self):
-        self.client.force_login(self.make_manager())
+        self.client.force_login(self.make_admin())
 
     def rows(self, **params):
         response = self.client.get(reverse("core:cheque_list"), params)
@@ -4292,13 +4288,14 @@ class ChequeListTests(UserFactoryMixin, TestCase):
         self.assertIn('method="post"', html)
         self.assertIn("csrfmiddlewaretoken", html)
 
-    def test_the_bounce_modal_says_what_the_balance_will_do(self):
+    def test_returned_action_posts_directly_without_a_date_prompt(self):
         html = self.client.get(reverse("core:cheque_list")).content.decode()
-        self.assertIn('id="bounce-modal"', html)
-        self.assertIn('name="bounce_new_date"', html)
-        # A credited cheque warns; one already held has nothing to reverse.
-        self.assertIn('data-credited="yes"', html)
-        self.assertIn('data-credited="no"', html)
+        self.assertNotIn('id="bounce-modal"', html)
+        self.assertNotIn('name="bounce_new_date"', html)
+        self.assertIn(
+            f'action="{reverse("core:cheque_bounce", args=[self.due_today.pk])}"',
+            html,
+        )
 
     def test_customer_filter_lists_only_customers_with_cheques(self):
         Customer.objects.create(name="Nobody")

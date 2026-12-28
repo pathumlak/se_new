@@ -37,7 +37,9 @@ class ChequeMaturityBase(TestCase):
 
     def setUp(self):
         self.client.force_login(
-            User.objects.create_user(username="mgr", password="pw", role=User.Role.MANAGER)
+            User.objects.create_user(
+                username="admin", password="pw", role=User.Role.SUPER_ADMIN
+            )
         )
 
     def cheque(self, no, *, days, received=None, status=Cheque.Status.PENDING, customer=None):
@@ -219,13 +221,16 @@ class KeepPositionTests(ChequeMaturityBase):
             response = self.client.post(reverse(name, args=[cheque.pk]), {"next": back, **extra})
             self.assertRedirects(response, back, fetch_redirect_response=False)
 
-    def test_a_failed_bounce_also_returns_to_the_same_page(self):
+    def test_bounce_without_a_date_returns_to_the_same_page(self):
         cheque = self.cheque("C1", days=0)
         back = "/cheques/?month=all&page=2"
         response = self.client.post(
             reverse("core:cheque_bounce", args=[cheque.pk]), {"next": back}
         )
         self.assertRedirects(response, back, fetch_redirect_response=False)
+        cheque.refresh_from_db()
+        self.assertEqual(cheque.status, Cheque.Status.BOUNCED)
+        self.assertIsNone(cheque.bounce_new_date)
 
     def test_without_next_it_falls_back_to_the_list(self):
         cheque = self.cheque("C1", days=0)
@@ -307,12 +312,15 @@ class MaturityCheckBulkTests(ChequeMaturityBase):
         # Holding changes the workflow status but does not change the credit.
         self.assertEqual(self.nimal.balance, before)
 
-    def test_bulk_return_needs_a_date(self):
+    def test_bulk_return_does_not_need_a_date(self):
         response = self.post([self.a.pk], "bounce")
         self.assertRedirects(response, self.back, fetch_redirect_response=False)
         self.a.refresh_from_db()
-        self.assertEqual(self.a.status, Cheque.Status.PENDING)
+        self.assertEqual(self.a.status, Cheque.Status.BOUNCED)
+        self.assertIsNone(self.a.bounce_new_date)
 
+    def test_bulk_return_can_still_record_an_optional_date(self):
+        self.a.refresh_from_db()
         self.post([self.a.pk], "bounce", bounce_new_date="2030-02-01")
         self.a.refresh_from_db()
         self.assertEqual(self.a.status, Cheque.Status.BOUNCED)

@@ -28,17 +28,14 @@
   {% endif %}
 
   {% if cheque.status != 'bounced' %}
-    {% permitted 'cheque_bounce' %}<button type="button"
-            data-bounce-url="{% url 'core:cheque_bounce' cheque.pk %}"
-            data-cheque="{{ cheque.cheque_no }}"
-            data-customer="{{ cheque.customer.name }}"
-            data-amount="{{ cheque.amount|floatformat:2|intcomma }}"
-            {# Pending and deposited are the states still credited to the customer. #}
-            data-credited="{% if cheque.status == 'pending' or cheque.status == 'deposited' %}yes{% else %}no{% endif %}"
-            data-issued="{% if cheque.is_issued %}yes{% else %}no{% endif %}"
-            class="js-bounce rounded-md px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50">
-      Returned
-    </button>{% endpermitted %}
+    {% permitted 'cheque_bounce' 'POST' %}<form method="post" action="{% url 'core:cheque_bounce' cheque.pk %}" data-keep-position>
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button type="submit"
+              class="rounded-md px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50">
+        Returned
+      </button>
+    </form>{% endpermitted %}
   {% endif %}
 
   {% if user.role == 'super_admin' %}<a href="{% url 'core:cheque_edit' cheque.pk %}?next={{ request.get_full_path|urlencode }}"

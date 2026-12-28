@@ -964,15 +964,6 @@ class ChequeForm(forms.ModelForm):
                 "A reason is required when changing the payment amount.",
             )
 
-        # A returned cheque without a re-presentation date is a dead end: the
-        # cheque list has nothing to chase it by.
-        if cleaned.get("status") == Cheque.Status.BOUNCED and not cleaned.get(
-            "bounce_new_date"
-        ):
-            self.add_error(
-                "bounce_new_date", "A returned cheque needs a new expected date."
-            )
-
         return cleaned
 
 

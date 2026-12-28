@@ -153,14 +153,10 @@
               class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
         Hold
       </button>
-      <span class="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-2 py-1">
-        <input type="date" name="bounce_new_date" title="Date the cheques will be re-presented"
-               class="rounded border border-slate-300 px-2 py-1 text-xs text-slate-900">
-        <button type="submit" name="action" value="bounce" formnovalidate
-                class="rounded-md bg-rose-600 px-3 py-1 text-sm font-semibold text-white hover:bg-rose-700">
-          Returned
-        </button>
-      </span>
+      <button type="submit" name="action" value="bounce" formnovalidate
+              class="rounded-lg bg-rose-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-rose-700">
+        Returned
+      </button>
     </span>
   </form>{% endpermitted %}
 {% endif %}

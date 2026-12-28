@@ -6320,11 +6320,6 @@ def cheque_hold(request, pk):
 @login_required
 def cheque_bounce(request, pk):
     new_date = _parse_date(request.POST.get("bounce_new_date"))
-    if new_date is None:
-        messages.error(
-            request, "Enter the date the cheque is expected to be re-presented."
-        )
-        return _redirect_back_to_cheques(request)
     return _set_cheque_status(request, pk, Cheque.Status.BOUNCED, new_date)
 
 
@@ -6903,14 +6898,11 @@ def cheque_bulk_status(request):
         return _redirect_back_to_cheques(request)
 
     status = actions[action]
-    new_date = None
-    if status == Cheque.Status.BOUNCED:
-        new_date = _parse_date(request.POST.get("bounce_new_date"))
-        if new_date is None:
-            messages.error(
-                request, "Enter the date the cheques are expected to be re-presented."
-            )
-            return _redirect_back_to_cheques(request)
+    new_date = (
+        _parse_date(request.POST.get("bounce_new_date"))
+        if status == Cheque.Status.BOUNCED
+        else None
+    )
 
     changed = skipped = 0
     with transaction.atomic():
